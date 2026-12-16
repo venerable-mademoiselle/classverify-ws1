@@ -637,4 +637,5 @@ textarea:focus-visible {
 }
 
 .pdf-container.exporting .no-export { display: none; }
+
 .checklist-search { padding: 11px 14px; margin-bottom: 12px; font-size: 14px; }

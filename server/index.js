@@ -12,32 +12,23 @@ function isValidId(value) {
   return /^\d+$/.test(String(value)) && Number(value) > 0;
 }
 
-function validateLogInput(body, isUpdate = false) {
+function validateLogInput(body, hasBarcode = false) {
   const errors = [];
   const { student_id, schedule_id, photo_url, attendance_status } = body || {};
 
-  if (!isUpdate || student_id !== undefined) {
-    if (!student_id || !String(student_id).trim()) {
-      errors.push("Student is required");
-    }
+  if (!hasBarcode && (!student_id || !String(student_id).trim())) {
+    errors.push("Student is required");
   }
-
-  if (!isUpdate || schedule_id !== undefined) {
-    if (!schedule_id || !String(schedule_id).trim()) {
-      errors.push("Schedule is required");
-    }
+  if (!schedule_id || !String(schedule_id).trim()) {
+    errors.push("Schedule is required");
   }
-
-  if (!isUpdate || photo_url !== undefined) {
-    if (!photo_url || !String(photo_url).trim()) {
-      errors.push("Photo URL is required");
-    }
+  if (!photo_url || !String(photo_url).trim()) {
+    errors.push("Photo URL is required");
+  } else if (String(photo_url).trim().length > 255) {
+    errors.push("Photo URL must be 255 characters or less");
   }
-
-  if (!isUpdate || attendance_status !== undefined) {
-    if (!["Present", "Late"].includes(attendance_status)) {
-      errors.push("Status must be Present or Late");
-    }
+  if (!["Present", "Late"].includes(attendance_status)) {
+    errors.push("Status must be Present or Late");
   }
 
   return errors;
@@ -52,6 +43,84 @@ app.get("/api/students", async (req, res) => {
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: "Failed to load students" });
+  }
+});
+
+app.post("/api/students", async (req, res) => {
+  const { student_id, barcode, student_name, section } = req.body || {};
+  const sid = String(student_id || "").trim();
+  const code = String(barcode || "").trim();
+  const name = String(student_name || "").trim();
+  const sec = String(section || "").trim();
+
+  if (!sid || !code || !name || !sec) {
+    return res.status(400).json({ error: "Student ID, Barcode ID, Name, and Section are required" });
+  }
+  if (sid.length > 20 || code.length > 50 || sec.length > 20) {
+    return res.status(400).json({ error: "One of the fields is too long for the database column" });
+  }
+
+  try {
+    const { rows } = await pool.query(
+      `INSERT INTO student (student_id, barcode, student_name, section)
+       VALUES ($1, $2, $3, $4)
+       RETURNING *`,
+      [sid, code, name, sec]
+    );
+    res.status(201).json(rows[0]);
+  } catch (err) {
+    console.error(err);
+    if (err.code === "23505") {
+      return res.status(409).json({ error: "Student ID or Barcode ID already exists" });
+    }
+    res.status(500).json({ error: "Failed to enroll student" });
+  }
+});
+
+app.get("/api/instructors", async (req, res) => {
+  try {
+    const { rows } = await pool.query(
+      "SELECT instructor_id, instructor_name FROM instructor ORDER BY instructor_name ASC"
+    );
+    res.json(rows);
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: "Failed to load instructors" });
+  }
+});
+
+app.post("/api/instructors", async (req, res) => {
+  const id = String(req.body?.instructor_id || "").trim();
+  const name = String(req.body?.instructor_name || "").trim();
+
+  if (!id || !name) {
+    return res.status(400).json({ error: "Instructor ID and Name are required" });
+  }
+
+  try {
+    const { rows } = await pool.query(
+      `INSERT INTO instructor (instructor_id, instructor_name)
+       VALUES ($1, $2)
+       ON CONFLICT (instructor_id) DO UPDATE SET instructor_name = EXCLUDED.instructor_name
+       RETURNING *`,
+      [id, name]
+    );
+    res.status(201).json(rows[0]);
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: "Failed to save instructor" });
+  }
+});
+
+app.get("/api/rooms", async (req, res) => {
+  try {
+    const { rows } = await pool.query(
+      "SELECT room_no, building_name FROM room ORDER BY room_no ASC"
+    );
+    res.json(rows);
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: "Failed to load rooms" });
   }
 });
 
@@ -71,9 +140,188 @@ app.get("/api/schedules", async (req, res) => {
   }
 });
 
+app.post("/api/schedules", async (req, res) => {
+  const schedule_id = String(req.body?.schedule_id || "").trim();
+  const subject_code = String(req.body?.subject_code || "").trim();
+  const time_start = String(req.body?.time_start || "").trim();
+  const room_no = String(req.body?.room_no || "").trim();
+  const building_name = String(req.body?.building_name || "IIT Building").trim();
+  const instructor_id = String(req.body?.instructor_id || "").trim();
+  const instructor_name = String(req.body?.instructor_name || "").trim();
+
+  if (!schedule_id || !subject_code || !time_start || !room_no || !instructor_id) {
+    return res.status(400).json({ error: "Schedule ID, Subject Code, Time Start, Room, and Instructor ID are required" });
+  }
+
+  try {
+    await pool.query(
+      `INSERT INTO room (room_no, building_name)
+       VALUES ($1, $2)
+       ON CONFLICT (room_no) DO NOTHING`,
+      [room_no, building_name]
+    );
+
+    if (instructor_name) {
+      await pool.query(
+        `INSERT INTO instructor (instructor_id, instructor_name)
+         VALUES ($1, $2)
+         ON CONFLICT (instructor_id) DO NOTHING`,
+        [instructor_id, instructor_name]
+      );
+    }
+
+    const { rows } = await pool.query(
+      `INSERT INTO schedule (schedule_id, subject_code, time_start, room_no, instructor_id)
+       VALUES ($1, $2, $3::time, $4, $5)
+       ON CONFLICT (schedule_id) DO UPDATE
+       SET subject_code = EXCLUDED.subject_code,
+           time_start = EXCLUDED.time_start,
+           room_no = EXCLUDED.room_no,
+           instructor_id = EXCLUDED.instructor_id
+       RETURNING *`,
+      [schedule_id, subject_code, time_start, room_no, instructor_id]
+    );
+    res.status(201).json(rows[0]);
+  } catch (err) {
+    console.error(err);
+    if (err.code === "23503") {
+      return res.status(400).json({ error: "Register the Instructor ID first before linking it to a schedule" });
+    }
+    res.status(500).json({ error: "Failed to save schedule" });
+  }
+});
+
+app.post("/api/auth/login", async (req, res) => {
+  const username = String(req.body?.username || "").trim();
+  const password = String(req.body?.password || "");
+
+  if (!username || !password) {
+    return res.status(400).json({ error: "Username and password are required" });
+  }
+
+  try {
+    const { rows } = await pool.query(
+      `SELECT staff_id, username, role, full_name, instructor_id
+       FROM staff_account
+       WHERE username = $1 AND password = $2`,
+      [username, password]
+    );
+
+    if (rows.length === 0) {
+      return res.status(401).json({ error: "Invalid username or password" });
+    }
+
+    res.json(rows[0]);
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: "Login failed" });
+  }
+});
+
+app.post("/api/staff", async (req, res) => {
+  const full_name = String(req.body?.full_name || "").trim();
+  const roleInput = String(req.body?.role || "").trim().toLowerCase();
+  const role = roleInput === "admin" || roleInput === "administrator" ? "admin" : "teacher";
+  const username = String(req.body?.username || "").trim();
+  const password = String(req.body?.password || "");
+  const instructor_id = String(req.body?.instructor_id || "").trim() || null;
+  const schedule_id = String(req.body?.schedule_id || "").trim();
+  const subject_code = String(req.body?.subject_code || "").trim();
+  const time_start = String(req.body?.time_start || "").trim();
+  const room_no = String(req.body?.room_no || "").trim();
+  const building_name = String(req.body?.building_name || "IIT Building").trim();
+
+  if (!full_name || !roleInput || !username || !password) {
+    return res.status(400).json({ error: "Full name, role, username, and password are required" });
+  }
+
+  try {
+    if (role === "teacher" && instructor_id) {
+      await pool.query(
+        `INSERT INTO instructor (instructor_id, instructor_name)
+         VALUES ($1, $2)
+         ON CONFLICT (instructor_id) DO UPDATE SET instructor_name = EXCLUDED.instructor_name`,
+        [instructor_id, full_name]
+      );
+
+      if (schedule_id && subject_code && time_start && room_no) {
+        await pool.query(
+          `INSERT INTO room (room_no, building_name)
+           VALUES ($1, $2)
+           ON CONFLICT (room_no) DO NOTHING`,
+          [room_no, building_name]
+        );
+        await pool.query(
+          `INSERT INTO schedule (schedule_id, subject_code, time_start, room_no, instructor_id)
+           VALUES ($1, $2, $3::time, $4, $5)
+           ON CONFLICT (schedule_id) DO UPDATE
+           SET subject_code = EXCLUDED.subject_code,
+               time_start = EXCLUDED.time_start,
+               room_no = EXCLUDED.room_no,
+               instructor_id = EXCLUDED.instructor_id`,
+          [schedule_id, subject_code, time_start, room_no, instructor_id]
+        );
+      }
+    }
+
+    const { rows } = await pool.query(
+      `INSERT INTO staff_account (username, password, role, full_name, instructor_id)
+       VALUES ($1, $2, $3, $4, $5)
+       RETURNING staff_id, username, role, full_name, instructor_id`,
+      [username, password, role, full_name, instructor_id]
+    );
+
+    res.status(201).json(rows[0]);
+  } catch (err) {
+    console.error(err);
+    if (err.code === "23505") {
+      return res.status(409).json({ error: "That username is already taken" });
+    }
+    res.status(500).json({ error: "Failed to create staff account" });
+  }
+});
+
+app.put("/api/staff/password", async (req, res) => {
+  const username = String(req.body?.username || "").trim();
+  const old_password = req.body?.old_password;
+  const new_password = String(req.body?.new_password || "");
+
+  if (!username || !new_password) {
+    return res.status(400).json({ error: "Username and new password are required" });
+  }
+
+  try {
+    if (old_password !== undefined) {
+      const check = await pool.query(
+        "SELECT staff_id FROM staff_account WHERE username = $1 AND password = $2",
+        [username, String(old_password)]
+      );
+      if (check.rows.length === 0) {
+        return res.status(400).json({ error: "Old password is incorrect" });
+      }
+    }
+
+    const result = await pool.query(
+      "UPDATE staff_account SET password = $1 WHERE username = $2 RETURNING username",
+      [new_password, username]
+    );
+
+    if (result.rowCount === 0) {
+      return res.status(404).json({ error: "User not found in the system" });
+    }
+
+    res.json({ updated: true, username });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: "Failed to update password" });
+  }
+});
+
 app.get("/api/attendance-logs", async (req, res) => {
   const q = (req.query.q || "").trim();
   const status = (req.query.status || "").trim();
+  const schedule_id = (req.query.schedule_id || "").trim();
+  const date = (req.query.date || "").trim();
   const conditions = [];
   const params = [];
 
@@ -81,7 +329,7 @@ app.get("/api/attendance-logs", async (req, res) => {
     params.push(`%${q}%`);
     const idx = params.length;
     conditions.push(
-      `(st.student_name ILIKE $${idx} OR st.student_id ILIKE $${idx} OR sc.subject_code ILIKE $${idx})`
+      `(st.student_name ILIKE $${idx} OR st.student_id ILIKE $${idx} OR st.barcode ILIKE $${idx} OR sc.subject_code ILIKE $${idx})`
     );
   }
 
@@ -90,12 +338,22 @@ app.get("/api/attendance-logs", async (req, res) => {
     conditions.push(`al.attendance_status = $${params.length}`);
   }
 
+  if (schedule_id) {
+    params.push(schedule_id);
+    conditions.push(`al.schedule_id = $${params.length}`);
+  }
+
+  if (date && /^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    params.push(date);
+    conditions.push(`DATE(al.scan_time) = $${params.length}::date`);
+  }
+
   const whereClause = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
 
   try {
     const { rows } = await pool.query(
-      `SELECT al.log_id, al.student_id, st.student_name, st.section,
-              al.schedule_id, sc.subject_code, sc.room_no, i.instructor_name,
+      `SELECT al.log_id, al.student_id, st.student_name, st.barcode, st.section,
+              al.schedule_id, sc.subject_code, sc.time_start, sc.room_no, i.instructor_name,
               al.scan_time, al.photo_url, al.attendance_status
        FROM attendance_log al
        JOIN student st ON al.student_id = st.student_id
@@ -143,20 +401,33 @@ app.get("/api/attendance-logs/:id", async (req, res) => {
 });
 
 app.post("/api/attendance-logs", async (req, res) => {
-  const errors = validateLogInput(req.body, false);
+  const rawBarcode = String(req.body?.barcode || "").trim();
+  const errors = validateLogInput(req.body, Boolean(rawBarcode));
   if (errors.length > 0) {
     return res.status(400).json({ error: "Please fix the highlighted fields", errors });
   }
 
-  const { student_id, schedule_id, photo_url, attendance_status, scan_time } = req.body;
+  let resolvedStudentId = String(req.body?.student_id || "").trim();
+  const { schedule_id, photo_url, attendance_status, scan_time } = req.body;
 
   try {
+    if (!resolvedStudentId && rawBarcode) {
+      const lookup = await pool.query(
+        "SELECT student_id FROM student WHERE barcode = $1",
+        [rawBarcode]
+      );
+      if (lookup.rows.length === 0) {
+        return res.status(404).json({ error: "Barcode ID not found in student records" });
+      }
+      resolvedStudentId = lookup.rows[0].student_id;
+    }
+
     const { rows } = await pool.query(
       `INSERT INTO attendance_log (student_id, schedule_id, scan_time, photo_url, attendance_status)
        VALUES ($1, $2, COALESCE($3::timestamp, CURRENT_TIMESTAMP), $4, $5)
        RETURNING *`,
       [
-        String(student_id).trim(),
+        resolvedStudentId,
         String(schedule_id).trim(),
         scan_time || null,
         String(photo_url).trim(),

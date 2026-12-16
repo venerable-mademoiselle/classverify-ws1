@@ -1,7 +1,21 @@
 import { useState, useEffect, useRef } from "react";
 import "./index.css";
-
-const API = (import.meta.env.VITE_API_URL || "http://localhost:3000") + "/api";
+import {
+  getAttendanceLogs,
+  getAttendanceLogById,
+  createAttendanceLog,
+  updateAttendanceLog,
+  deleteAttendanceLog,
+  getStudents,
+  createStudent,
+  getInstructors,
+  createInstructor,
+  getSchedules,
+  createSchedule,
+  loginStaff,
+  createStaffAccount,
+  updateStaffPassword,
+} from "./api";
 
 const localISODate = () => {
   const now = new Date();
@@ -10,7 +24,52 @@ const localISODate = () => {
   return `${now.getFullYear()}-${month}-${day}`;
 };
 
-const emptyRoom = { room: "", instructor_id: "", instructor: "", code: "", title: "", student_ids: "" };
+const getInitials = (name) =>
+  String(name || "ST")
+    .split(/[\s,]+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p) => p[0].toUpperCase())
+    .join("");
+
+const formatTime = (value) => {
+  if (!value) return "--:--";
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return String(value);
+  return d.toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+};
+
+function EyeIcon({ visible }) {
+  return visible ? (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path>
+      <line x1="1" y1="1" x2="23" y2="23"></line>
+    </svg>
+  ) : (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+      <circle cx="12" cy="12" r="3"></circle>
+    </svg>
+  );
+}
+
+const emptyTerminal = {
+  schedule_id: "",
+  subject_code: "",
+  time_start: "08:00",
+  room_no: "",
+  building_name: "IIT Building",
+  instructor_id: "",
+  allowed_barcodes: [],
+};
+
+const emptyLogForm = {
+  log_id: null,
+  student_id: "",
+  schedule_id: "",
+  photo_url: "",
+  attendance_status: "Present",
+};
 
 export default function App() {
   const [view, setView] = useState("scanner");
@@ -20,20 +79,57 @@ export default function App() {
   const [isScanning, setIsScanning] = useState(false);
 
   const [students, setStudents] = useState([]);
+  const [instructors, setInstructors] = useState([]);
+  const [schedules, setSchedules] = useState([]);
+  const [logs, setLogs] = useState([]);
+  const [logsLoading, setLogsLoading] = useState(false);
+  const [logsError, setLogsError] = useState("");
+  const [banner, setBanner] = useState("");
+
+  const [searchQ, setSearchQ] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
+  const [detailLog, setDetailLog] = useState(null);
+  const [logModalOpen, setLogModalOpen] = useState(false);
+  const [logForm, setLogForm] = useState(emptyLogForm);
+  const [logFormErrors, setLogFormErrors] = useState([]);
+
   const [barcode, setBarcode] = useState("");
   const [message, setMessage] = useState("");
-
-  const [roomConfig, setRoomConfig] = useState(emptyRoom);
+  const [selectedScheduleId, setSelectedScheduleId] = useState("");
+  const [roomConfig, setRoomConfig] = useState(emptyTerminal);
   const [activeTerminal, setActiveTerminal] = useState(null);
-  const [enrollData, setEnrollData] = useState({ student_id: "", student_name: "", program: "", section: "" });
+  const [terminalClosed, setTerminalClosed] = useState(false);
+
+  const [enrollData, setEnrollData] = useState({
+    student_id: "",
+    barcode: "",
+    student_name: "",
+    program: "",
+    section: "",
+  });
   const [instructorData, setInstructorData] = useState({ name: "", instructor_id: "", generated_barcode: "" });
-  const [resetData, setResetData] = useState({ currentUsername: "", newPassword: "", confirmPassword: "" });
-  const [newStaff, setNewStaff] = useState({ name: "", role: "", username: "", password: "" });
   const [isRegistered, setIsRegistered] = useState(false);
+  const [isGenerating, setIsGenerating] = useState(false);
+
+  const [newStaff, setNewStaff] = useState({
+    full_name: "",
+    role: "",
+    username: "",
+    password: "",
+    instructor_id: "",
+    schedule_id: "",
+    subject_code: "",
+    time_start: "08:00",
+    room_no: "",
+    building_name: "IIT Building",
+    selected_students: [],
+  });
+  const [resetData, setResetData] = useState({ currentUsername: "", newPassword: "", confirmPassword: "" });
 
   const [loginData, setLoginData] = useState({ username: "", password: "" });
   const [showPassword, setShowPassword] = useState(false);
   const [showStaffPassword, setShowStaffPassword] = useState(false);
+  const [showTPass, setShowTPass] = useState(false);
 
   const [currentUser, setCurrentUser] = useState(null);
   const [showGreeting, setShowGreeting] = useState(false);
@@ -41,24 +137,13 @@ export default function App() {
 
   const [modal, setModal] = useState({ show: false, title: "", message: "", type: "info", action: null });
   const [fullScreenPhoto, setFullScreenPhoto] = useState(null);
-
   const [time, setTime] = useState(new Date());
 
   const [activeSubject, setActiveSubject] = useState(0);
   const [includePhotos, setIncludePhotos] = useState(true);
-  const [terminalClosed, setTerminalClosed] = useState(false);
-
   const [teacherDate, setTeacherDate] = useState(localISODate);
+  const [showAllDates, setShowAllDates] = useState(true);
   const [teacherPass, setTeacherPass] = useState({ old: "", new: "", confirm: "" });
-  const [showTPass, setShowTPass] = useState(false);
-  const [isGenerating, setIsGenerating] = useState(false);
-
-  const [staffAccounts, setStaffAccounts] = useState([
-    { username: "admin", password: "123", role: "admin", name: "System Administrator" },
-    { username: "jdoe", password: "123", role: "teacher", name: "Jane Doe" },
-    { username: "jsmith", password: "123", role: "teacher", name: "John Smith" },
-    { username: "jdelacruz", password: "123", role: "teacher", name: "Juan Dela Cruz" }
-  ]);
 
   const barcodeRef = useRef(null);
   const videoRef = useRef(null);
@@ -67,32 +152,38 @@ export default function App() {
   const canvasLoader = useRef(null);
   const sessionTimerRef = useRef(null);
 
-  const subjectsMap = {
-    jdoe: [
-      { code: "CS101", title: "Introduction to Computing", time: "10:00 AM - 12:00 PM", room: "RM101" }
-    ],
-    jsmith: [
-      { code: "ENG101", title: "English Communication", time: "10:00 AM - 12:00 PM", room: "RM102" },
-      { code: "MATH101", title: "College Algebra", time: "8:00 AM - 10:00 AM", room: "RM103" }
-    ],
-    jdelacruz: [
-      { code: "PE101", title: "Physical Education", time: "1:00 PM - 4:00 PM", room: "GYM" }
-    ]
+  const loadMasterData = async () => {
+    try {
+      const [st, ins, sc] = await Promise.all([getStudents(), getInstructors(), getSchedules()]);
+      setStudents(Array.isArray(st) ? st : []);
+      setInstructors(Array.isArray(ins) ? ins : []);
+      const schedList = Array.isArray(sc) ? sc : [];
+      setSchedules(schedList);
+      if (schedList.length > 0 && !selectedScheduleId) {
+        setSelectedScheduleId(schedList[0].schedule_id);
+      }
+    } catch {
+      setLogsError("Could not reach the server. Check your connection.");
+    }
   };
 
-  const [teacherLogs, setTeacherLogs] = useState(() => {
-    const today = localISODate();
-    return [
-      { id: 1, name: "Student A", time: "08:14 AM", status: "Present", photo: "SA", date: today },
-      { id: 2, name: "Student B", time: "08:29 AM", status: "Late", photo: "SB", date: today },
-      { id: 3, name: "Student C", time: "--:--", status: "Absent", photo: "SC", date: today }
-    ];
-  });
+  const loadLogs = async (qVal = searchQ, statusVal = statusFilter) => {
+    setLogsLoading(true);
+    setLogsError("");
+    try {
+      const data = await getAttendanceLogs({ q: qVal, status: statusVal });
+      setLogs(Array.isArray(data) ? data : []);
+    } catch (err) {
+      setLogsError(err.message || "Failed to load attendance logs");
+    } finally {
+      setLogsLoading(false);
+    }
+  };
 
   useEffect(() => {
     document.title = "ClassVerify";
-    fetchStudents();
-
+    loadMasterData();
+    loadLogs("", "");
     const fontLink = document.createElement("link");
     fontLink.href = "https://fonts.googleapis.com/css2?family=Libre+Barcode+128&display=swap";
     fontLink.rel = "stylesheet";
@@ -102,10 +193,25 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (view === "logs") {
+      const t = setTimeout(() => loadLogs(searchQ, statusFilter), 200);
+      return () => clearTimeout(t);
+    }
+  }, [view, searchQ, statusFilter]);
+
+  useEffect(() => {
+    if (view === "admin" || view === "teacher") {
+      loadMasterData();
+      loadLogs("", "");
+    }
+  }, [view, adminView]);
+
+  useEffect(() => {
     let stream = null;
     if (view === "scanner" && !terminalClosed) {
       if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-        navigator.mediaDevices.getUserMedia({ video: true })
+        navigator.mediaDevices
+          .getUserMedia({ video: true })
           .then((media) => {
             stream = media;
             if (videoRef.current) videoRef.current.srcObject = media;
@@ -130,16 +236,6 @@ export default function App() {
     };
   }, []);
 
-  const fetchStudents = async () => {
-    try {
-      const res = await fetch(`${API}/students`);
-      const data = await res.json();
-      setStudents(Array.isArray(data) ? data : []);
-    } catch {
-      setStudents([]);
-    }
-  };
-
   const ensureScript = (loaderRef, src, ready) => {
     if (ready()) return Promise.resolve();
     if (!loaderRef.current) {
@@ -153,22 +249,18 @@ export default function App() {
     return loaderRef.current;
   };
 
-  const closeTerminalSession = () => {
-    setTerminalClosed(true);
-    setTeacherLogs((prev) => prev.map((log) => (
-      log.status === "Present" || log.status === "Late"
-        ? log
-        : { ...log, status: "Absent", time: "--:--" }
-    )));
-    setScanStep(1);
-    setBarcode("");
+  const showToast = (text) => {
+    setBanner(text);
+    setTimeout(() => setBanner(""), 3200);
   };
 
   const startTerminalCountdown = () => {
     if (sessionTimerRef.current) return;
     sessionTimerRef.current = setTimeout(() => {
       sessionTimerRef.current = null;
-      closeTerminalSession();
+      setTerminalClosed(true);
+      setScanStep(1);
+      setBarcode("");
     }, 30 * 60 * 1000);
   };
 
@@ -177,31 +269,44 @@ export default function App() {
     const scanned = barcode.trim();
     if (!scanned || terminalClosed) return;
 
-    let matchesInstructor = false;
+    const matchedStudent = students.find((s) => s.barcode === scanned);
+    const matchedInstructor = activeTerminal && scanned === activeTerminal.instructor_id;
 
-    if (activeTerminal) {
-      const allowedStudents = activeTerminal.student_ids.split(",").map((id) => id.trim()).filter(Boolean);
-      const matchesStudent = allowedStudents.includes(scanned);
-      matchesInstructor = scanned === activeTerminal.instructor_id.trim();
-      if (!matchesStudent && !matchesInstructor) {
+    if (activeTerminal && activeTerminal.allowed_barcodes.length > 0) {
+      const allowed = activeTerminal.allowed_barcodes.includes(scanned);
+      if (!allowed && !matchedInstructor) {
         setModal({
           show: true,
           title: "Scan Rejected",
-          message: "This ID is not the assigned instructor or an enrolled student for this terminal.",
-          type: "error"
+          message: "This Barcode ID is not in the checklist or assigned instructor for this terminal.",
+          type: "error",
         });
         setBarcode("");
         return;
       }
+    } else if (!matchedStudent && !matchedInstructor) {
+      setModal({
+        show: true,
+        title: "Barcode Not Found",
+        message: "No enrolled student matches this Barcode ID. Enroll the student first.",
+        type: "error",
+      });
+      setBarcode("");
+      return;
     }
 
-    if (matchesInstructor) startTerminalCountdown();
+    if (matchedInstructor) {
+      startTerminalCountdown();
+      setMessage("Instructor Verified: 30-Minute Session Started");
+      setBarcode("");
+      return;
+    }
 
     setIsScanning(true);
     setTimeout(() => {
       setScanStep(2);
       setIsScanning(false);
-    }, 800);
+    }, 650);
   };
 
   const handleCaptureAndVerify = async () => {
@@ -209,19 +314,23 @@ export default function App() {
     setTimeout(() => setIsFlashing(false), 450);
     setMessage("");
 
+    const activeSchedId = activeTerminal?.schedule_id || selectedScheduleId;
+    if (!activeSchedId) {
+      setMessage("Verification Failed: Select or deploy a schedule first");
+      return;
+    }
+
     try {
-      const res = await fetch(`${API}/attendance`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ barcode })
+      await createAttendanceLog({
+        barcode: barcode.trim(),
+        schedule_id: activeSchedId,
+        photo_url: `captures/${barcode.trim()}_${Date.now()}.jpg`,
+        attendance_status: "Present",
       });
-      if (res.ok) {
-        setMessage("Identity Verified: Attendance Logged");
-      } else {
-        setMessage("Verification Failed: Record not found");
-      }
-    } catch {
-      setMessage("System Offline: Connection Timeout");
+      setMessage("Identity Verified: Attendance Logged");
+      await loadLogs("", "");
+    } catch (err) {
+      setMessage(`Verification Failed: ${err.message}`);
     }
 
     setTimeout(() => {
@@ -229,51 +338,44 @@ export default function App() {
       setBarcode("");
       setMessage("");
       hiddenInputRef.current?.focus();
-    }, 3500);
+    }, 2800);
   };
 
-  const handleLogin = (e) => {
+  const handleLogin = async (e) => {
     e.preventDefault();
-
     if (!loginData.username || !loginData.password) {
-      setModal({ show: true, title: "Missing Information", message: "Please enter both your Username and Password to access the system.", type: "error" });
+      setModal({ show: true, title: "Missing Information", message: "Enter both your Username and Password.", type: "error" });
       return;
     }
 
-    const account = staffAccounts.find(
-      (staff) => staff.username === loginData.username && staff.password === loginData.password
-    );
+    try {
+      const account = await loginStaff({
+        username: loginData.username.trim(),
+        password: loginData.password,
+      });
 
-    if (!account) {
-      setModal({ show: true, title: "Access Denied", message: "User Not Found: The username or password you entered does not match our records.", type: "error" });
-      return;
+      if (account.role === "teacher") {
+        const hour = new Date().getHours();
+        const greet = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+        setGreetingText(`${greet}, ${account.full_name}`);
+        setShowGreeting(true);
+        setTimeout(() => setShowGreeting(false), 2400);
+      }
+
+      setActiveSubject(0);
+      setCurrentUser(account);
+      setView(account.role);
+      setLoginData({ username: "", password: "" });
+    } catch (err) {
+      setModal({ show: true, title: "Access Denied", message: err.message, type: "error" });
     }
-
-    const role = account.role;
-    const name = account.name;
-    const subjectList = role === "teacher" ? (subjectsMap[account.username] || []) : [];
-
-    if (role === "teacher") {
-      const hour = new Date().getHours();
-      let timeGreet = "Good evening";
-      if (hour < 12) timeGreet = "Good morning";
-      else if (hour < 18) timeGreet = "Good afternoon";
-      setGreetingText(`${timeGreet}, ${name}`);
-      setShowGreeting(true);
-      setTimeout(() => setShowGreeting(false), 3000);
-    }
-
-    setActiveSubject(0);
-    setCurrentUser({ username: account.username, name, role, subjects: subjectList });
-    setView(role);
-    setLoginData({ username: "", password: "" });
   };
 
   const attemptLogout = () => {
     setModal({
       show: true,
       title: "Confirm Logout",
-      message: "Are you sure you want to securely log out of your session?",
+      message: "Are you sure you want to log out?",
       type: "warn",
       action: () => {
         setCurrentUser(null);
@@ -283,83 +385,121 @@ export default function App() {
         setBarcode("");
         setMessage("");
         setModal({ show: false, title: "", message: "", type: "info", action: null });
-      }
+      },
     });
   };
 
-  const handleForgot = () => {
-    setModal({ show: true, title: "Account Recovery", message: "If you forgot your password or need a new account, please contact the System Administrator.", type: "info" });
+  const toggleTerminalStudent = (barcodeVal) => {
+    setRoomConfig((prev) => {
+      const exists = prev.allowed_barcodes.includes(barcodeVal);
+      return {
+        ...prev,
+        allowed_barcodes: exists
+          ? prev.allowed_barcodes.filter((b) => b !== barcodeVal)
+          : [...prev.allowed_barcodes, barcodeVal],
+      };
+    });
   };
 
-  const handleSaveConfig = (e) => {
+  const toggleStaffStudent = (barcodeVal) => {
+    setNewStaff((prev) => {
+      const exists = prev.selected_students.includes(barcodeVal);
+      return {
+        ...prev,
+        selected_students: exists
+          ? prev.selected_students.filter((b) => b !== barcodeVal)
+          : [...prev.selected_students, barcodeVal],
+      };
+    });
+  };
+
+  const handleSaveConfig = async (e) => {
     e.preventDefault();
-    if (!roomConfig.room || !roomConfig.instructor_id || !roomConfig.code || !roomConfig.title || !roomConfig.student_ids) {
-      setModal({ show: true, title: "Incomplete Fields", message: "All configuration fields are required before deployment.", type: "error" });
+    if (!roomConfig.schedule_id || !roomConfig.subject_code || !roomConfig.room_no || !roomConfig.instructor_id || !roomConfig.time_start) {
+      setModal({ show: true, title: "Incomplete Fields", message: "Complete schedule ID, subject code, time, room, and instructor.", type: "error" });
       return;
     }
-    setActiveTerminal({ ...roomConfig });
-    setTerminalClosed(false);
-    setModal({
-      show: true,
-      title: "Configuration Saved",
-      message: `Terminal locked for ${roomConfig.code}. Only Instructor ${roomConfig.instructor_id} and the listed Student IDs can scan.`,
-      type: "info"
-    });
-    setRoomConfig(emptyRoom);
+
+    const matchedIns = instructors.find((i) => i.instructor_id === roomConfig.instructor_id);
+    try {
+      await createSchedule({
+        schedule_id: roomConfig.schedule_id,
+        subject_code: roomConfig.subject_code,
+        time_start: roomConfig.time_start,
+        room_no: roomConfig.room_no,
+        building_name: roomConfig.building_name || "IIT Building",
+        instructor_id: roomConfig.instructor_id,
+        instructor_name: matchedIns?.instructor_name || "",
+      });
+
+      setActiveTerminal({ ...roomConfig });
+      setSelectedScheduleId(roomConfig.schedule_id);
+      setTerminalClosed(false);
+      await loadMasterData();
+      setModal({
+        show: true,
+        title: "Configuration Saved",
+        message: `Schedule ${roomConfig.schedule_id} (${roomConfig.subject_code}) saved to Supabase and deployed to the scanner.`,
+        type: "info",
+      });
+    } catch (err) {
+      setModal({ show: true, title: "Save Failed", message: err.message, type: "error" });
+    }
   };
 
   const handleEnrollStudent = async (e) => {
     e.preventDefault();
-    if (!enrollData.student_id || !enrollData.student_name || !enrollData.program || !enrollData.section) {
-      setModal({ show: true, title: "Missing Fields", message: "Please fill in all student information completely.", type: "error" });
+    if (!enrollData.student_id || !enrollData.barcode || !enrollData.student_name || !enrollData.program || !enrollData.section) {
+      setModal({ show: true, title: "Missing Fields", message: "Fill in Student ID, Barcode ID, Name, Program, and Section.", type: "error" });
       return;
     }
 
     try {
-      const res = await fetch(`${API}/students`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          student_id: enrollData.student_id,
-          barcode: enrollData.student_id.toString(),
-          student_name: enrollData.student_name,
-          section: `${enrollData.program} ${enrollData.section}`
-        })
+      await createStudent({
+        student_id: enrollData.student_id.trim(),
+        barcode: enrollData.barcode.trim(),
+        student_name: enrollData.student_name.trim(),
+        section: `${enrollData.program} ${enrollData.section.trim()}`,
       });
-
-      if (res.ok) {
-        setModal({ show: true, title: "Registration Complete", message: `${enrollData.student_name} has been successfully enrolled in the system.`, type: "info" });
-        setEnrollData({ student_id: "", student_name: "", program: "", section: "" });
-        fetchStudents();
-      } else {
-        setModal({ show: true, title: "Registration Failed", message: "That Student ID already exists in the database.", type: "error" });
-      }
-    } catch {
-      setModal({ show: true, title: "Connection Error", message: "Cannot reach the database.", type: "error" });
+      await loadMasterData();
+      setModal({
+        show: true,
+        title: "Registration Complete",
+        message: `${enrollData.student_name} is now saved in Supabase and available in the student checklist.`,
+        type: "info",
+      });
+      setEnrollData({ student_id: "", barcode: "", student_name: "", program: "", section: "" });
+    } catch (err) {
+      setModal({ show: true, title: "Registration Failed", message: err.message, type: "error" });
     }
   };
 
-  const handleRegisterInstructor = (e) => {
+  const handleRegisterInstructor = async (e) => {
     e.preventDefault();
-
     if (isRegistered) {
       setInstructorData({ name: "", instructor_id: "", generated_barcode: "" });
       setIsRegistered(false);
       return;
     }
-
     if (!instructorData.name || !instructorData.instructor_id) {
-      setModal({ show: true, title: "Missing Fields", message: "Please enter both the Instructor Name and ID.", type: "error" });
+      setModal({ show: true, title: "Missing Fields", message: "Enter both Instructor ID and Instructor Name.", type: "error" });
       return;
     }
 
     setIsGenerating(true);
-    setInstructorData((prev) => ({ ...prev, generated_barcode: "" }));
-    setTimeout(() => {
-      setInstructorData((prev) => ({ ...prev, generated_barcode: prev.instructor_id }));
-      setIsGenerating(false);
+    try {
+      await createInstructor({
+        instructor_id: instructorData.instructor_id.trim(),
+        instructor_name: instructorData.name.trim(),
+      });
+      await loadMasterData();
+      setInstructorData((prev) => ({ ...prev, generated_barcode: prev.instructor_id.trim() }));
       setIsRegistered(true);
-    }, 1000);
+    } catch (err) {
+      setModal({ show: true, title: "Save Failed", message: err.message, type: "error" });
+    } finally {
+      setIsGenerating(false);
+    }
   };
 
   const downloadBarcodeImage = async () => {
@@ -376,61 +516,78 @@ export default function App() {
     link.click();
   };
 
-  const handleResetCreds = (e) => {
+  const handleAddStaff = async (e) => {
+    e.preventDefault();
+    if (!newStaff.full_name || !newStaff.role || !newStaff.username || !newStaff.password) {
+      setModal({ show: true, title: "Missing Fields", message: "Fill in Full Name, Role, Username, and Password.", type: "error" });
+      return;
+    }
+
+    try {
+      await createStaffAccount(newStaff);
+      await loadMasterData();
+      if (newStaff.role === "Instructor" && newStaff.schedule_id && newStaff.selected_students.length > 0) {
+        setActiveTerminal({
+          schedule_id: newStaff.schedule_id,
+          subject_code: newStaff.subject_code,
+          time_start: newStaff.time_start,
+          room_no: newStaff.room_no,
+          building_name: newStaff.building_name,
+          instructor_id: newStaff.instructor_id,
+          allowed_barcodes: newStaff.selected_students,
+        });
+      }
+      setModal({
+        show: true,
+        title: "Account Created",
+        message: `${newStaff.full_name} can now log in immediately as ${newStaff.username}.`,
+        type: "info",
+      });
+      setNewStaff({
+        full_name: "",
+        role: "",
+        username: "",
+        password: "",
+        instructor_id: "",
+        schedule_id: "",
+        subject_code: "",
+        time_start: "08:00",
+        room_no: "",
+        building_name: "IIT Building",
+        selected_students: [],
+      });
+    } catch (err) {
+      setModal({ show: true, title: "Account Failed", message: err.message, type: "error" });
+    }
+  };
+
+  const handleResetCreds = async (e) => {
     e.preventDefault();
     if (!resetData.currentUsername || !resetData.newPassword || !resetData.confirmPassword) {
-      setModal({ show: true, title: "Incomplete Fields", message: "Please fill in all fields to reset credentials.", type: "error" });
+      setModal({ show: true, title: "Incomplete Fields", message: "Fill in all fields to reset credentials.", type: "error" });
       return;
     }
     if (resetData.newPassword !== resetData.confirmPassword) {
-      setModal({ show: true, title: "Password Mismatch", message: "The new passwords do not match. Please try again.", type: "error" });
+      setModal({ show: true, title: "Password Mismatch", message: "The new passwords do not match.", type: "error" });
       return;
     }
 
-    const userExists = staffAccounts.some((staff) => staff.username === resetData.currentUsername);
-    if (!userExists) {
-      setModal({ show: true, title: "User Not Found", message: "User Not Found: The username you entered does not exist in the system.", type: "error" });
-      return;
+    try {
+      await updateStaffPassword({
+        username: resetData.currentUsername.trim(),
+        new_password: resetData.newPassword,
+      });
+      setModal({ show: true, title: "Credentials Updated", message: `Password for ${resetData.currentUsername} has been reset in Supabase.`, type: "info" });
+      setResetData({ currentUsername: "", newPassword: "", confirmPassword: "" });
+    } catch (err) {
+      setModal({ show: true, title: "Reset Failed", message: err.message, type: "error" });
     }
-
-    setStaffAccounts((prev) => prev.map((staff) => (
-      staff.username === resetData.currentUsername
-        ? { ...staff, password: resetData.newPassword }
-        : staff
-    )));
-    setModal({ show: true, title: "Credentials Updated", message: `Password for ${resetData.currentUsername} has been successfully reset.`, type: "info" });
-    setResetData({ currentUsername: "", newPassword: "", confirmPassword: "" });
   };
 
-  const handleAddStaff = (e) => {
-    e.preventDefault();
-    if (!newStaff.name || !newStaff.role || !newStaff.username || !newStaff.password) {
-      setModal({ show: true, title: "Missing Fields", message: "Please complete every staff account field.", type: "error" });
-      return;
-    }
-
-    const username = newStaff.username.trim();
-    if (staffAccounts.some((staff) => staff.username === username)) {
-      setModal({ show: true, title: "Account Exists", message: "That username is already taken.", type: "error" });
-      return;
-    }
-    setStaffAccounts((prev) => [
-      ...prev,
-      {
-        name: newStaff.name,
-        username,
-        password: newStaff.password,
-        role: newStaff.role === "Admin" ? "admin" : "teacher"
-      }
-    ]);
-    setModal({ show: true, title: "Account Created", message: `${newStaff.name} can now sign in as ${username}.`, type: "info" });
-    setNewStaff({ name: "", role: "", username: "", password: "" });
-  };
-
-  const handleTeacherPassChange = (e) => {
+  const handleTeacherPassChange = async (e) => {
     e.preventDefault();
     if (!teacherPass.old || !teacherPass.new || !teacherPass.confirm) {
-      setModal({ show: true, title: "Incomplete Fields", message: "Please fill in all password fields.", type: "error" });
+      setModal({ show: true, title: "Incomplete Fields", message: "Fill in all password fields.", type: "error" });
       return;
     }
     if (teacherPass.new !== teacherPass.confirm) {
@@ -438,48 +595,143 @@ export default function App() {
       return;
     }
 
-    setStaffAccounts((prev) => prev.map((staff) => (
-      staff.username === currentUser.username
-        ? { ...staff, password: teacherPass.new }
-        : staff
-    )));
-
-    setModal({ show: true, title: "Success", message: "Your password has been changed securely.", type: "info" });
-    setTeacherPass({ old: "", new: "", confirm: "" });
+    try {
+      await updateStaffPassword({
+        username: currentUser.username,
+        old_password: teacherPass.old,
+        new_password: teacherPass.new,
+      });
+      setModal({ show: true, title: "Success", message: "Your password has been updated.", type: "info" });
+      setTeacherPass({ old: "", new: "", confirm: "" });
+    } catch (err) {
+      setModal({ show: true, title: "Update Failed", message: err.message, type: "error" });
+    }
   };
+
+  const openAddLogModal = () => {
+    setLogForm({
+      log_id: null,
+      student_id: students[0]?.student_id || "",
+      schedule_id: schedules[0]?.schedule_id || "",
+      photo_url: "",
+      attendance_status: "Present",
+    });
+    setLogFormErrors([]);
+    setLogModalOpen(true);
+  };
+
+  const openEditLogModal = (log) => {
+    setLogForm({
+      log_id: log.log_id,
+      student_id: log.student_id,
+      schedule_id: log.schedule_id,
+      photo_url: log.photo_url,
+      attendance_status: log.attendance_status,
+    });
+    setLogFormErrors([]);
+    setLogModalOpen(true);
+  };
+
+  const openDetailLog = async (id) => {
+    try {
+      const data = await getAttendanceLogById(id);
+      setDetailLog(data);
+    } catch (err) {
+      setModal({ show: true, title: "Not Found", message: err.message, type: "error" });
+    }
+  };
+
+  const handleSaveLog = async (e) => {
+    e.preventDefault();
+    const errs = [];
+    if (!logForm.student_id) errs.push("Please choose a student.");
+    if (!logForm.schedule_id) errs.push("Please choose a schedule.");
+    if (!logForm.photo_url.trim()) errs.push("Photo URL is required.");
+    if (!["Present", "Late"].includes(logForm.attendance_status)) errs.push("Status must be Present or Late.");
+    if (errs.length > 0) {
+      setLogFormErrors(errs);
+      return;
+    }
+
+    try {
+      if (logForm.log_id) {
+        await updateAttendanceLog(logForm.log_id, logForm);
+        showToast("Attendance log updated.");
+      } else {
+        await createAttendanceLog(logForm);
+        showToast("Attendance log added.");
+      }
+      setLogModalOpen(false);
+      await loadLogs(searchQ, statusFilter);
+    } catch (err) {
+      setLogFormErrors(err.errors?.length ? err.errors : [err.message]);
+    }
+  };
+
+  const confirmDeleteLog = (log) => {
+    setModal({
+      show: true,
+      title: "Delete Attendance Log",
+      message: `Delete log #${log.log_id} for ${log.student_name}?`,
+      type: "warn",
+      action: async () => {
+        try {
+          await deleteAttendanceLog(log.log_id);
+          setModal({ show: false, title: "", message: "", type: "info", action: null });
+          showToast(`Deleted log #${log.log_id}.`);
+          await loadLogs(searchQ, statusFilter);
+        } catch (err) {
+          setModal({ show: true, title: "Delete Failed", message: err.message, type: "error", action: null });
+        }
+      },
+    });
+  };
+
+  const teacherSchedules =
+    currentUser?.instructor_id
+      ? schedules.filter((s) => s.instructor_id === currentUser.instructor_id)
+      : schedules;
+
+  const usableTeacherSchedules = teacherSchedules.length > 0 ? teacherSchedules : schedules;
+  const currentTeacherSub = usableTeacherSchedules[activeSubject] || null;
+
+  const teacherVisibleLogs = logs.filter((log) => {
+    const matchSchedule = currentTeacherSub ? log.schedule_id === currentTeacherSub.schedule_id : true;
+    const matchDate = showAllDates
+      ? true
+      : log.scan_time && String(log.scan_time).slice(0, 10) === teacherDate;
+    return matchSchedule && matchDate;
+  });
 
   const handleDownloadPDF = async () => {
     const element = document.getElementById("pdf-area");
-    const currentSub = currentUser.subjects[activeSubject];
-    if (!element || !currentSub) return;
-    const filename = `${teacherDate}_${currentSub.code}_Attendance_Log.pdf`;
+    if (!element) return;
+    const code = currentTeacherSub?.subject_code || "AllCourses";
+    const filename = `${teacherDate}_${code}_Attendance_Log.pdf`;
     await ensureScript(
       pdfLoader,
       "https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js",
       () => window.html2pdf
     );
     element.classList.add("exporting");
-    await new Promise((resolve) => {
-      requestAnimationFrame(() => {
-        requestAnimationFrame(() => resolve());
-      });
-    });
-
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     try {
-      await window.html2pdf().set({
-        margin: [0.5, 0.5, 0.5, 0.5],
-        filename,
-        image: { type: "jpeg", quality: 0.98 },
-        html2canvas: { scale: 2, useCORS: true, scrollY: 0 },
-        jsPDF: { unit: "in", format: "letter", orientation: "portrait" }
-      }).from(element).save();
+      await window.html2pdf()
+        .set({
+          margin: [0.5, 0.5, 0.5, 0.5],
+          filename,
+          image: { type: "jpeg", quality: 0.98 },
+          html2canvas: { scale: 2, useCORS: true, scrollY: 0 },
+          jsPDF: { unit: "in", format: "letter", orientation: "portrait" },
+        })
+        .from(element)
+        .save();
     } finally {
       element.classList.remove("exporting");
     }
   };
 
-  const visibleLogs = teacherLogs.filter((log) => log.date === teacherDate);
-  const messageOk = message.startsWith("Identity");
+  const messageOk = message.startsWith("Identity") || message.startsWith("Instructor");
 
   return (
     <div className="app-wrapper">
@@ -489,20 +741,112 @@ export default function App() {
         </div>
       )}
 
+      {detailLog && (
+        <div className="modal-overlay" onClick={() => setDetailLog(null)}>
+          <div className="modal-box detail-box" onClick={(e) => e.stopPropagation()}>
+            <h3 className="modal-title">Attendance Log #{detailLog.log_id}</h3>
+            <div className="detail-grid">
+              <div><strong>Student:</strong> {detailLog.student_name}</div>
+              <div><strong>Student ID:</strong> {detailLog.student_id}</div>
+              <div><strong>Barcode ID:</strong> {detailLog.barcode}</div>
+              <div><strong>Section:</strong> {detailLog.section || "N/A"}</div>
+              <div><strong>Schedule ID:</strong> {detailLog.schedule_id}</div>
+              <div><strong>Subject:</strong> {detailLog.subject_code}</div>
+              <div><strong>Room:</strong> {detailLog.room_no || "N/A"} ({detailLog.building_name || "N/A"})</div>
+              <div><strong>Instructor:</strong> {detailLog.instructor_name || "N/A"}</div>
+              <div><strong>Scan Time:</strong> {formatTime(detailLog.scan_time)}</div>
+              <div><strong>Status:</strong> {detailLog.attendance_status}</div>
+              <div className="detail-full"><strong>Photo URL:</strong> {detailLog.photo_url}</div>
+            </div>
+            <button type="button" className="modal-btn" onClick={() => setDetailLog(null)}>Close</button>
+          </div>
+        </div>
+      )}
+
+      {logModalOpen && (
+        <div className="modal-overlay" onClick={() => setLogModalOpen(false)}>
+          <div className="modal-box detail-box" onClick={(e) => e.stopPropagation()}>
+            <h3 className="modal-title">{logForm.log_id ? `Edit Log #${logForm.log_id}` : "Add Attendance Log"}</h3>
+            {logFormErrors.length > 0 && (
+              <div className="form-error-box">
+                {logFormErrors.map((err, i) => <div key={i}>{err}</div>)}
+              </div>
+            )}
+            <form onSubmit={handleSaveLog} className="crud-form">
+              <label className="field-label" htmlFor="log-student">Student</label>
+              <select
+                id="log-student"
+                className="select-field"
+                value={logForm.student_id}
+                onChange={(e) => setLogForm({ ...logForm, student_id: e.target.value })}
+              >
+                <option value="">Select Student</option>
+                {students.map((st) => (
+                  <option key={st.student_id} value={st.student_id}>
+                    {st.student_name} ({st.student_id} · {st.barcode})
+                  </option>
+                ))}
+              </select>
+
+              <label className="field-label" htmlFor="log-schedule">Schedule</label>
+              <select
+                id="log-schedule"
+                className="select-field"
+                value={logForm.schedule_id}
+                onChange={(e) => setLogForm({ ...logForm, schedule_id: e.target.value })}
+              >
+                <option value="">Select Schedule</option>
+                {schedules.map((sc) => (
+                  <option key={sc.schedule_id} value={sc.schedule_id}>
+                    {sc.schedule_id} · {sc.subject_code} ({sc.room_no || "TBA"})
+                  </option>
+                ))}
+              </select>
+
+              <label className="field-label" htmlFor="log-photo">Photo URL</label>
+              <input
+                id="log-photo"
+                type="text"
+                className="input-field"
+                placeholder="e.g. captures/student_photo.jpg"
+                value={logForm.photo_url}
+                onChange={(e) => setLogForm({ ...logForm, photo_url: e.target.value })}
+              />
+
+              <label className="field-label" htmlFor="log-status">Attendance Status</label>
+              <select
+                id="log-status"
+                className="select-field"
+                value={logForm.attendance_status}
+                onChange={(e) => setLogForm({ ...logForm, attendance_status: e.target.value })}
+              >
+                <option value="Present">Present</option>
+                <option value="Late">Late</option>
+              </select>
+
+              <div className="modal-actions">
+                <button type="button" className="modal-btn modal-btn-alt" onClick={() => setLogModalOpen(false)}>Cancel</button>
+                <button type="submit" className="modal-btn">{logForm.log_id ? "Save Changes" : "Create Log"}</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {modal.show && (
         <div className="modal-overlay">
           <div className="modal-box">
             <div className={`modal-icon ${modal.type}`}>
-              {modal.type === "error" && <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>}
-              {modal.type === "info" && <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>}
-              {modal.type === "warn" && <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>}
+              {modal.type === "error" && "✕"}
+              {modal.type === "info" && "✓"}
+              {modal.type === "warn" && "!"}
             </div>
             <h3 className="modal-title">{modal.title}</h3>
             <p className="modal-desc">{modal.message}</p>
             {modal.type === "warn" ? (
               <div className="modal-actions">
                 <button className="modal-btn modal-btn-alt" onClick={() => setModal({ ...modal, show: false })}>Cancel</button>
-                <button className="modal-btn modal-btn-danger" onClick={modal.action}>Log out</button>
+                <button className="modal-btn modal-btn-danger" onClick={modal.action}>Confirm</button>
               </div>
             ) : (
               <button className="modal-btn" onClick={() => setModal({ ...modal, show: false, action: null })}>Understood</button>
@@ -514,29 +858,28 @@ export default function App() {
       {showGreeting && (
         <div className="greeting-overlay">
           <h1 className="greeting-text">{greetingText}</h1>
-          <p className="greeting-sub">Syncing timeline and rosters...</p>
+          <p className="greeting-sub">Loading your course timelines from Supabase...</p>
         </div>
       )}
 
       <nav className="top-nav">
-        <div className="nav-brand">
-          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
-          ClassVerify
-        </div>
-
+        <div className="nav-brand">ClassVerify</div>
         <div className="clock-display">
           {time.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}
         </div>
-
         <div className="nav-links">
+          <button className={`nav-btn ${view === "scanner" ? "active" : ""}`} onClick={() => setView("scanner")}>Scanner</button>
+          <button className={`nav-btn ${view === "logs" ? "active" : ""}`} onClick={() => setView("logs")}>Attendance Logs</button>
           {!currentUser ? (
-            <>
-              <button className={`nav-btn ${view === "scanner" ? "active" : ""}`} onClick={() => setView("scanner")}>Scanner</button>
-              <button className={`nav-btn ${view === "login" ? "active" : ""}`} onClick={() => setView("login")}>Staff Login</button>
-            </>
+            <button className={`nav-btn ${view === "login" ? "active" : ""}`} onClick={() => setView("login")}>Staff Login</button>
           ) : (
             <>
-              <span className="nav-user">{currentUser.name}</span>
+              <button
+                className={`nav-btn ${view === currentUser.role ? "active" : ""}`}
+                onClick={() => setView(currentUser.role)}
+              >
+                {currentUser.role === "admin" ? "Admin Panel" : "My Courses"}
+              </button>
               <button className="btn-logout" onClick={attemptLogout}>Log out</button>
             </>
           )}
@@ -545,18 +888,38 @@ export default function App() {
 
       <main className={`main-content${view === "login" ? " center-stage" : ""}`}>
         {view === "scanner" && (
-          <div className="panel glass" onClick={() => hiddenInputRef.current?.focus()}>
-            <h1 className="header-text">ClassVerify Station</h1>
-            {activeTerminal && !terminalClosed && (
-              <div className="terminal-chip">{activeTerminal.room} · {activeTerminal.code} · {activeTerminal.title}</div>
-            )}
+          <div className="panel glass">
+            <div className="scanner-header-row">
+              <div>
+                <h1 className="header-text">ClassVerify Station</h1>
+                {activeTerminal && !terminalClosed && (
+                  <div className="terminal-chip">
+                    {activeTerminal.room_no} · {activeTerminal.subject_code} · {activeTerminal.schedule_id}
+                  </div>
+                )}
+              </div>
+              {!activeTerminal && schedules.length > 0 && (
+                <div className="schedule-picker">
+                  <label className="field-label" htmlFor="scanner-sched">Active Schedule</label>
+                  <select
+                    id="scanner-sched"
+                    className="select-field"
+                    value={selectedScheduleId}
+                    onChange={(e) => setSelectedScheduleId(e.target.value)}
+                  >
+                    {schedules.map((sc) => (
+                      <option key={sc.schedule_id} value={sc.schedule_id}>
+                        {sc.subject_code} · {sc.room_no || "TBA"} ({sc.schedule_id})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </div>
 
             <div className="scanner-display">
               {terminalClosed ? (
-                <div className="offline-state">
-                  <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
-                  Terminal Offline. Session Closed.
-                </div>
+                <div className="offline-state">Terminal Offline. Session Closed.</div>
               ) : (
                 <>
                   <div className={`camera-stage ${scanStep === 1 ? "landscape" : "portrait"}`}>
@@ -566,34 +929,34 @@ export default function App() {
                   </div>
 
                   {scanStep === 1 ? (
-                    <form onSubmit={handleBarcodeSubmit} className="fade-in stack-center">
-                      <input
-                        type="text"
-                        className="hidden-input"
-                        value={barcode}
-                        onChange={(e) => setBarcode(e.target.value)}
-                        ref={hiddenInputRef}
-                        autoFocus
-                        aria-label="University ID barcode"
-                      />
+                    <form onSubmit={handleBarcodeSubmit} className="fade-in stack-center scanner-form">
+                      <label className="field-label" htmlFor="barcode-input">Scan or enter Barcode ID</label>
+                      <div className="barcode-input-row">
+                        <input
+                          id="barcode-input"
+                          type="text"
+                          className="input-field"
+                          placeholder="Scan University ID Barcode..."
+                          value={barcode}
+                          onChange={(e) => setBarcode(e.target.value)}
+                          ref={hiddenInputRef}
+                          autoFocus
+                        />
+                        <button type="submit" className="btn-submit barcode-submit-btn">Verify ID</button>
+                      </div>
                       <div className={`prompt-text${barcode || isScanning ? " prompt-live" : ""}`}>
                         {isScanning ? "Authenticating Barcode..." : "Please scan your University ID"}
                       </div>
                     </form>
                   ) : (
                     <div className="fade-in stack-center" style={{ marginTop: "24px" }}>
-                      <button type="button" onClick={handleCaptureAndVerify} className="btn-capture">
-                        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>
-                        Take Picture
-                      </button>
+                      <button type="button" onClick={handleCaptureAndVerify} className="btn-capture">Take Picture</button>
                       <div className="prompt-text">Please align your face with the camera</div>
                     </div>
                   )}
 
                   {message && (
-                    <div className={`fade-in result-text ${messageOk ? "result-ok" : "result-bad"}`}>
-                      {message}
-                    </div>
+                    <div className={`fade-in result-text ${messageOk ? "result-ok" : "result-bad"}`}>{message}</div>
                   )}
                 </>
               )}
@@ -601,35 +964,133 @@ export default function App() {
           </div>
         )}
 
+        {view === "logs" && (
+          <div className="panel glass">
+            <div className="crud-header">
+              <div>
+                <h1 className="header-text">Attendance Logs</h1>
+                <p className="sub-text">Live records from Supabase PostgreSQL with search, filter, and full CRUD.</p>
+              </div>
+              <div className="crud-header-actions">
+                <button type="button" className="sub-tab" onClick={() => { loadMasterData(); loadLogs(searchQ, statusFilter); }}>Sync DB</button>
+                <button type="button" className="btn-pdf" onClick={openAddLogModal}>+ Add Log</button>
+              </div>
+            </div>
+
+            {banner && <div className="success-banner">{banner}</div>}
+            {logsError && <div className="form-error-box">{logsError}</div>}
+
+            <div className="tools-bar">
+              <div className="crud-search-group">
+                <label className="sr-only" htmlFor="log-search">Search logs</label>
+                <input
+                  id="log-search"
+                  type="text"
+                  className="input-field search-input"
+                  placeholder="Search student name, ID, barcode, or subject..."
+                  value={searchQ}
+                  onChange={(e) => setSearchQ(e.target.value)}
+                />
+                <label className="sr-only" htmlFor="log-status-filter">Filter by status</label>
+                <select
+                  id="log-status-filter"
+                  className="select-field status-select"
+                  value={statusFilter}
+                  onChange={(e) => setStatusFilter(e.target.value)}
+                >
+                  <option value="">All Statuses</option>
+                  <option value="Present">Present</option>
+                  <option value="Late">Late</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="table-scroll">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>ID</th>
+                    <th>Student</th>
+                    <th>Subject / Room</th>
+                    <th>Scan Time</th>
+                    <th>Status</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {logsLoading ? (
+                    <tr><td className="empty-row" colSpan={6}>Loading attendance logs...</td></tr>
+                  ) : logs.length === 0 ? (
+                    <tr><td className="empty-row" colSpan={6}>No matching attendance logs found.</td></tr>
+                  ) : (
+                    logs.map((log) => (
+                      <tr key={log.log_id}>
+                        <td>#{log.log_id}</td>
+                        <td>
+                          <div className="student-name">{log.student_name}</div>
+                          <div className="meta-sub">{log.student_id} · {log.section || "No Section"}</div>
+                        </td>
+                        <td>
+                          <div className="student-name">{log.subject_code}</div>
+                          <div className="meta-sub">{log.room_no || "TBA"} · {log.instructor_name || "No Instructor"}</div>
+                        </td>
+                        <td>{formatTime(log.scan_time)}</td>
+                        <td>
+                          <span className={`status-pill ${log.attendance_status === "Late" ? "status-late" : "status-present"}`}>
+                            {log.attendance_status}
+                          </span>
+                        </td>
+                        <td>
+                          <div className="row-actions">
+                            <button type="button" className="btn-mini" onClick={() => openDetailLog(log.log_id)}>View</button>
+                            <button type="button" className="btn-mini btn-mini-edit" onClick={() => openEditLogModal(log)}>Edit</button>
+                            <button type="button" className="btn-mini btn-mini-del" onClick={() => confirmDeleteLog(log)}>Delete</button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
         {view === "login" && (
           <div className="panel login-panel">
             <h1 className="header-text" style={{ textAlign: "center" }}>Staff Access</h1>
-            <p className="sub-text" style={{ textAlign: "center" }}>Secure login for Administrators and Instructors.</p>
+            <p className="sub-text" style={{ textAlign: "center" }}>Sign in as Administrator or Instructor.</p>
             <form onSubmit={handleLogin}>
+              <label className="field-label" htmlFor="login-user">Username</label>
               <input
+                id="login-user"
                 type="text"
                 className="input-field"
                 placeholder="Username"
                 value={loginData.username}
                 onChange={(e) => setLoginData({ ...loginData, username: e.target.value })}
               />
+              <label className="field-label" htmlFor="login-pass">Password</label>
               <div className="password-wrapper">
                 <input
+                  id="login-pass"
                   type={showPassword ? "text" : "password"}
                   className="input-field"
                   placeholder="Password"
                   value={loginData.password}
                   onChange={(e) => setLoginData({ ...loginData, password: e.target.value })}
                 />
-                <button type="button" className="eye-btn" onClick={() => setShowPassword(!showPassword)} aria-label={showPassword ? "Hide password" : "Show password"}>
-                  {showPassword ? (
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg>
-                  ) : (
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
-                  )}
+                <button type="button" className="eye-btn" onClick={() => setShowPassword(!showPassword)} aria-label="Toggle password">
+                  <EyeIcon visible={showPassword} />
                 </button>
               </div>
-              <a className="forgot-link" onClick={handleForgot}>Forgot Credentials?</a>
+              <button
+                type="button"
+                className="forgot-link link-btn"
+                onClick={() => setModal({ show: true, title: "Account Recovery", message: "Contact the System Administrator to reset your credentials.", type: "info" })}
+              >
+                Forgot Credentials?
+              </button>
               <button type="submit" className="btn-submit">Sign In</button>
             </form>
           </div>
@@ -648,33 +1109,72 @@ export default function App() {
             {adminView === "config" && (
               <div className="fade-in">
                 <h1 className="header-text">Room Terminal Configuration</h1>
-                <p className="sub-text">Assign the physical terminal to a room schedule. Scanning stays locked to the instructor ID and enrolled student IDs.</p>
+                <p className="sub-text">Save a room schedule to Supabase and check the enrolled students allowed to scan.</p>
                 <form onSubmit={handleSaveConfig}>
                   <div className="grid-2">
                     <div className="field-block">
+                      <label className="field-label">Schedule ID</label>
+                      <input type="text" className="input-field" placeholder="e.g. SCH-101" value={roomConfig.schedule_id} onChange={(e) => setRoomConfig({ ...roomConfig, schedule_id: e.target.value })} />
+                    </div>
+                    <div className="field-block">
+                      <label className="field-label">Subject Code</label>
+                      <input type="text" className="input-field" placeholder="e.g. WS1" value={roomConfig.subject_code} onChange={(e) => setRoomConfig({ ...roomConfig, subject_code: e.target.value })} />
+                    </div>
+                    <div className="field-block">
                       <label className="field-label">Room Number</label>
-                      <input type="text" className="input-field" placeholder="e.g. RM101" value={roomConfig.room} onChange={(e) => setRoomConfig({ ...roomConfig, room: e.target.value })} />
+                      <input type="text" className="input-field" placeholder="e.g. IITRM7" value={roomConfig.room_no} onChange={(e) => setRoomConfig({ ...roomConfig, room_no: e.target.value })} />
                     </div>
                     <div className="field-block">
-                      <label className="field-label">Course Code</label>
-                      <input type="text" className="input-field" placeholder="e.g. CS101" value={roomConfig.code} onChange={(e) => setRoomConfig({ ...roomConfig, code: e.target.value })} />
-                    </div>
-                  </div>
-                  <div className="field-block">
-                    <label className="field-label">Course Title</label>
-                    <input type="text" className="input-field" placeholder="e.g. Introduction to Computing" value={roomConfig.title} onChange={(e) => setRoomConfig({ ...roomConfig, title: e.target.value })} />
-                  </div>
-                  <div className="grid-2">
-                    <div className="field-block">
-                      <label className="field-label">Instructor ID Number</label>
-                      <input type="text" className="input-field" placeholder="e.g. INS-001" value={roomConfig.instructor_id} onChange={(e) => setRoomConfig({ ...roomConfig, instructor_id: e.target.value })} />
+                      <label className="field-label">Building Name</label>
+                      <input type="text" className="input-field" placeholder="e.g. IIT Building" value={roomConfig.building_name} onChange={(e) => setRoomConfig({ ...roomConfig, building_name: e.target.value })} />
                     </div>
                     <div className="field-block">
-                      <label className="field-label">Student ID Numbers (comma separated)</label>
-                      <input type="text" className="input-field" placeholder="e.g. 202410123, 202410124" value={roomConfig.student_ids} onChange={(e) => setRoomConfig({ ...roomConfig, student_ids: e.target.value })} />
+                      <label className="field-label">Time Start</label>
+                      <input type="time" className="input-field" value={roomConfig.time_start} onChange={(e) => setRoomConfig({ ...roomConfig, time_start: e.target.value })} />
+                    </div>
+                    <div className="field-block">
+                      <label className="field-label">Assigned Instructor</label>
+                      <select className="select-field" value={roomConfig.instructor_id} onChange={(e) => setRoomConfig({ ...roomConfig, instructor_id: e.target.value })}>
+                        <option value="">Select Instructor from Database</option>
+                        {instructors.map((ins) => (
+                          <option key={ins.instructor_id} value={ins.instructor_id}>
+                            {ins.instructor_name} ({ins.instructor_id})
+                          </option>
+                        ))}
+                      </select>
                     </div>
                   </div>
-                  <button type="submit" className="btn-submit" style={{ width: "auto", padding: "12px 30px", marginTop: "10px" }}>Deploy Configuration</button>
+
+                  <div className="checklist-box">
+                    <div className="checklist-top">
+                      <span className="field-label">Allowed Students Checklist ({roomConfig.allowed_barcodes.length} selected)</span>
+                      <div className="row-actions">
+                        <button type="button" className="btn-mini" onClick={() => setRoomConfig((p) => ({ ...p, allowed_barcodes: students.map((s) => s.barcode) }))}>Select All</button>
+                        <button type="button" className="btn-mini" onClick={() => setRoomConfig((p) => ({ ...p, allowed_barcodes: [] }))}>Clear</button>
+                      </div>
+                    </div>
+                    <div className="checklist-grid">
+                      {students.length === 0 ? (
+                        <div className="meta-sub">No students in database yet. Enroll students first.</div>
+                      ) : (
+                        students.map((st) => (
+                          <label key={st.student_id} className="checklist-item">
+                            <input
+                              type="checkbox"
+                              checked={roomConfig.allowed_barcodes.includes(st.barcode)}
+                              onChange={() => toggleTerminalStudent(st.barcode)}
+                            />
+                            <span>
+                              <strong>{st.student_name}</strong>
+                              <small>{st.student_id} · Barcode: {st.barcode}</small>
+                            </span>
+                          </label>
+                        ))
+                      )}
+                    </div>
+                  </div>
+
+                  <button type="submit" className="btn-submit" style={{ width: "auto", padding: "14px 30px" }}>Deploy Configuration</button>
                 </form>
               </div>
             )}
@@ -682,29 +1182,33 @@ export default function App() {
             {adminView === "enroll" && (
               <div className="fade-in">
                 <h1 className="header-text">Student Enrollment</h1>
-                <p className="sub-text">Register a new student to the masterlist. Barcode matches Student ID.</p>
+                <p className="sub-text">Register a student directly into Supabase with separate Student ID and Barcode ID.</p>
                 <form onSubmit={handleEnrollStudent}>
                   <div className="grid-2">
                     <div className="field-block">
                       <label className="field-label">Student ID Number</label>
-                      <input type="text" className="input-field" placeholder="e.g. 202410123" value={enrollData.student_id} onChange={(e) => setEnrollData({ ...enrollData, student_id: e.target.value })} />
+                      <input type="text" className="input-field" placeholder="e.g. 202410440" value={enrollData.student_id} onChange={(e) => setEnrollData({ ...enrollData, student_id: e.target.value })} />
+                    </div>
+                    <div className="field-block">
+                      <label className="field-label">Barcode ID</label>
+                      <input type="text" className="input-field" placeholder="e.g. BC-202410440" value={enrollData.barcode} onChange={(e) => setEnrollData({ ...enrollData, barcode: e.target.value })} />
+                    </div>
+                    <div className="field-block">
+                      <label className="field-label">Full Legal Name</label>
+                      <input type="text" className="input-field" placeholder="e.g. Dela Cruz, Juan" value={enrollData.student_name} onChange={(e) => setEnrollData({ ...enrollData, student_name: e.target.value })} />
                     </div>
                     <div className="field-block">
                       <label className="field-label">Program & Section</label>
                       <div className="program-row">
                         <select className="select-field" value={enrollData.program} onChange={(e) => setEnrollData({ ...enrollData, program: e.target.value })}>
                           <option value="">Select Program</option>
-                          <option value="BS Information Technology">BS Information Technology</option>
-                          <option value="BS Computer Science">BS Computer Science</option>
-                          <option value="BS Mathematics">BS Mathematics</option>
+                          <option value="BSIT">BS Information Technology</option>
+                          <option value="BSCS">BS Computer Science</option>
+                          <option value="BSMATH">BS Mathematics</option>
                         </select>
                         <input type="text" className="input-field" placeholder="e.g. 3A" value={enrollData.section} onChange={(e) => setEnrollData({ ...enrollData, section: e.target.value })} />
                       </div>
                     </div>
-                  </div>
-                  <div className="field-block" style={{ marginBottom: "25px" }}>
-                    <label className="field-label">Full Legal Name (Last Name, First Name, Middle Name)</label>
-                    <input type="text" className="input-field" placeholder="e.g. Doe, Jane Smith" value={enrollData.student_name} onChange={(e) => setEnrollData({ ...enrollData, student_name: e.target.value })} />
                   </div>
                   <button type="submit" className="btn-submit">Save Student Record</button>
                 </form>
@@ -714,7 +1218,7 @@ export default function App() {
             {adminView === "instructor" && (
               <div className="fade-in">
                 <h1 className="header-text">Instructor Registration</h1>
-                <p className="sub-text">Create an instructor profile and generate a barcode image from the instructor ID.</p>
+                <p className="sub-text">Save an instructor to Supabase and generate a downloadable barcode image.</p>
                 <form onSubmit={handleRegisterInstructor}>
                   <div className="grid-2">
                     <div className="field-block">
@@ -723,7 +1227,7 @@ export default function App() {
                     </div>
                     <div className="field-block">
                       <label className="field-label">Instructor Name</label>
-                      <input type="text" className="input-field" placeholder="e.g. Jane Doe" value={instructorData.name} onChange={(e) => setInstructorData({ ...instructorData, name: e.target.value })} disabled={isRegistered} />
+                      <input type="text" className="input-field" placeholder="e.g. Dr. Rowell Artiaga" value={instructorData.name} onChange={(e) => setInstructorData({ ...instructorData, name: e.target.value })} disabled={isRegistered} />
                     </div>
                   </div>
 
@@ -735,14 +1239,12 @@ export default function App() {
                         <div className="barcode-name">{instructorData.name}</div>
                         <div className="barcode-id">{instructorData.instructor_id}</div>
                       </div>
-                      <button type="button" onClick={downloadBarcodeImage} className="btn-download" style={{ marginTop: "18px" }}>
-                        Download Image
-                      </button>
+                      <button type="button" onClick={downloadBarcodeImage} className="btn-download" style={{ marginTop: "18px" }}>Download Image</button>
                     </div>
                   )}
 
-                  <button type="submit" className="btn-submit btn-generate" style={{ marginTop: "10px" }} disabled={isGenerating}>
-                    {isGenerating ? <div className="loader-spinner"></div> : isRegistered ? "Done" : "Generate Profile"}
+                  <button type="submit" className="btn-submit btn-generate" disabled={isGenerating}>
+                    {isGenerating ? <div className="loader-spinner"></div> : isRegistered ? "Done" : "Save & Generate Barcode"}
                   </button>
                 </form>
               </div>
@@ -751,36 +1253,98 @@ export default function App() {
             {adminView === "staff" && (
               <div className="fade-in">
                 <h1 className="header-text">Add Staff Account</h1>
-                <p className="sub-text">Register a new instructor or administrator to the system.</p>
-                <form onSubmit={handleAddStaff} className="form-narrow">
-                  <div className="field-block">
-                    <label className="field-label">Full Name</label>
-                    <input type="text" className="input-field" placeholder="e.g. Jane Doe" value={newStaff.name} onChange={(e) => setNewStaff({ ...newStaff, name: e.target.value })} />
+                <p className="sub-text">Create a login account saved directly in Supabase. Instructors can also be assigned a schedule and student checklist.</p>
+                <form onSubmit={handleAddStaff}>
+                  <div className="grid-2">
+                    <div className="field-block">
+                      <label className="field-label">Full Name</label>
+                      <input type="text" className="input-field" placeholder="e.g. Sir Rowell" value={newStaff.full_name} onChange={(e) => setNewStaff({ ...newStaff, full_name: e.target.value })} />
+                    </div>
+                    <div className="field-block">
+                      <label className="field-label">Role</label>
+                      <select className="select-field" value={newStaff.role} onChange={(e) => setNewStaff({ ...newStaff, role: e.target.value })}>
+                        <option value="">Select Role</option>
+                        <option value="Instructor">Instructor</option>
+                        <option value="Admin">Administrator</option>
+                      </select>
+                    </div>
+                    <div className="field-block">
+                      <label className="field-label">Username</label>
+                      <input type="text" className="input-field" placeholder="e.g. rartiaga" value={newStaff.username} onChange={(e) => setNewStaff({ ...newStaff, username: e.target.value })} />
+                    </div>
+                    <div className="field-block">
+                      <label className="field-label">Password</label>
+                      <div className="password-wrapper">
+                        <input type={showStaffPassword ? "text" : "password"} className="input-field" placeholder="Enter password" value={newStaff.password} onChange={(e) => setNewStaff({ ...newStaff, password: e.target.value })} />
+                        <button type="button" className="eye-btn" onClick={() => setShowStaffPassword(!showStaffPassword)}>
+                          <EyeIcon visible={showStaffPassword} />
+                        </button>
+                      </div>
+                    </div>
                   </div>
-                  <div className="field-block">
-                    <label className="field-label">Role</label>
-                    <select className="select-field" value={newStaff.role} onChange={(e) => setNewStaff({ ...newStaff, role: e.target.value })}>
-                      <option value="">Select Role</option>
-                      <option value="Instructor">Instructor</option>
-                      <option value="Admin">Administrator</option>
-                    </select>
-                  </div>
-                  <div className="field-block">
-                    <label className="field-label">Username</label>
-                    <input type="text" className="input-field" placeholder="e.g. jdoe" value={newStaff.username} onChange={(e) => setNewStaff({ ...newStaff, username: e.target.value })} />
-                  </div>
-                  <div className="field-block password-wrapper" style={{ marginBottom: "25px" }}>
-                    <label className="field-label">Password</label>
-                    <input type={showStaffPassword ? "text" : "password"} className="input-field" placeholder="Enter temporary password" value={newStaff.password} onChange={(e) => setNewStaff({ ...newStaff, password: e.target.value })} />
-                    <button type="button" className="eye-btn" onClick={() => setShowStaffPassword(!showStaffPassword)} aria-label={showStaffPassword ? "Hide password" : "Show password"}>
-                      {showStaffPassword ? (
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg>
-                      ) : (
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
-                      )}
-                    </button>
-                  </div>
-                  <button type="submit" className="btn-submit">Create Account</button>
+
+                  {newStaff.role === "Instructor" && (
+                    <div className="sub-section-box">
+                      <h2 className="sub-section-title">Instructor Schedule & Student Checklist</h2>
+                      <div className="grid-2">
+                        <div className="field-block">
+                          <label className="field-label">Instructor ID</label>
+                          <input type="text" className="input-field" placeholder="e.g. INS-002" value={newStaff.instructor_id} onChange={(e) => setNewStaff({ ...newStaff, instructor_id: e.target.value })} />
+                        </div>
+                        <div className="field-block">
+                          <label className="field-label">Schedule ID</label>
+                          <input type="text" className="input-field" placeholder="e.g. SCH-201" value={newStaff.schedule_id} onChange={(e) => setNewStaff({ ...newStaff, schedule_id: e.target.value })} />
+                        </div>
+                        <div className="field-block">
+                          <label className="field-label">Subject Code</label>
+                          <input type="text" className="input-field" placeholder="e.g. WS1" value={newStaff.subject_code} onChange={(e) => setNewStaff({ ...newStaff, subject_code: e.target.value })} />
+                        </div>
+                        <div className="field-block">
+                          <label className="field-label">Time Start</label>
+                          <input type="time" className="input-field" value={newStaff.time_start} onChange={(e) => setNewStaff({ ...newStaff, time_start: e.target.value })} />
+                        </div>
+                        <div className="field-block">
+                          <label className="field-label">Room Number</label>
+                          <input type="text" className="input-field" placeholder="e.g. IITRM7" value={newStaff.room_no} onChange={(e) => setNewStaff({ ...newStaff, room_no: e.target.value })} />
+                        </div>
+                        <div className="field-block">
+                          <label className="field-label">Building Name</label>
+                          <input type="text" className="input-field" placeholder="e.g. IIT Building" value={newStaff.building_name} onChange={(e) => setNewStaff({ ...newStaff, building_name: e.target.value })} />
+                        </div>
+                      </div>
+
+                      <div className="checklist-box">
+                        <div className="checklist-top">
+                          <span className="field-label">Assign Students from Database ({newStaff.selected_students.length} checked)</span>
+                          <div className="row-actions">
+                            <button type="button" className="btn-mini" onClick={() => setNewStaff((p) => ({ ...p, selected_students: students.map((s) => s.barcode) }))}>Select All</button>
+                            <button type="button" className="btn-mini" onClick={() => setNewStaff((p) => ({ ...p, selected_students: [] }))}>Clear</button>
+                          </div>
+                        </div>
+                        <div className="checklist-grid">
+                          {students.length === 0 ? (
+                            <div className="meta-sub">No enrolled students yet.</div>
+                          ) : (
+                            students.map((st) => (
+                              <label key={st.student_id} className="checklist-item">
+                                <input
+                                  type="checkbox"
+                                  checked={newStaff.selected_students.includes(st.barcode)}
+                                  onChange={() => toggleStaffStudent(st.barcode)}
+                                />
+                                <span>
+                                  <strong>{st.student_name}</strong>
+                                  <small>{st.student_id} · Barcode: {st.barcode}</small>
+                                </span>
+                              </label>
+                            ))
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  <button type="submit" className="btn-submit" style={{ marginTop: "12px" }}>Create Account</button>
                 </form>
               </div>
             )}
@@ -788,24 +1352,22 @@ export default function App() {
             {adminView === "reset" && (
               <div className="fade-in">
                 <h1 className="header-text">Reset Credentials</h1>
-                <p className="sub-text">Update the login password for a registered staff account.</p>
+                <p className="sub-text">Update the password of a registered staff account in Supabase.</p>
                 <form onSubmit={handleResetCreds} className="form-narrow">
                   <div className="field-block">
                     <label className="field-label">Staff Username</label>
-                    <input type="text" className="input-field" placeholder="e.g. jdoe" value={resetData.currentUsername} onChange={(e) => setResetData({ ...resetData, currentUsername: e.target.value })} />
+                    <input type="text" className="input-field" placeholder="e.g. teacher" value={resetData.currentUsername} onChange={(e) => setResetData({ ...resetData, currentUsername: e.target.value })} />
                   </div>
-                  <div className="field-block password-wrapper">
+                  <div className="field-block">
                     <label className="field-label">New Password</label>
-                    <input type={showPassword ? "text" : "password"} className="input-field" placeholder="Enter new password" value={resetData.newPassword} onChange={(e) => setResetData({ ...resetData, newPassword: e.target.value })} />
-                    <button type="button" className="eye-btn" onClick={() => setShowPassword(!showPassword)} aria-label={showPassword ? "Hide password" : "Show password"}>
-                      {showPassword ? (
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg>
-                      ) : (
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
-                      )}
-                    </button>
+                    <div className="password-wrapper">
+                      <input type={showPassword ? "text" : "password"} className="input-field" placeholder="Enter new password" value={resetData.newPassword} onChange={(e) => setResetData({ ...resetData, newPassword: e.target.value })} />
+                      <button type="button" className="eye-btn" onClick={() => setShowPassword(!showPassword)}>
+                        <EyeIcon visible={showPassword} />
+                      </button>
+                    </div>
                   </div>
-                  <div className="field-block password-wrapper" style={{ marginBottom: "25px" }}>
+                  <div className="field-block">
                     <label className="field-label">Confirm New Password</label>
                     <input type={showPassword ? "text" : "password"} className="input-field" placeholder="Re-enter new password" value={resetData.confirmPassword} onChange={(e) => setResetData({ ...resetData, confirmPassword: e.target.value })} />
                   </div>
@@ -821,53 +1383,50 @@ export default function App() {
             <div className="teacher-top">
               <div>
                 <h1 className="header-text">Course Timelines</h1>
-                <p className="sub-text">Select a course and date to view its official attendance log.</p>
+                <p className="sub-text">Logged in as {currentUser.full_name}. Select a course to inspect live attendance logs.</p>
               </div>
               <form onSubmit={handleTeacherPassChange} className="pass-card">
                 <h2>CHANGE PASSWORD</h2>
                 <div className="password-wrapper">
                   <input type={showTPass ? "text" : "password"} className="input-field" placeholder="Old Password" value={teacherPass.old} onChange={(e) => setTeacherPass({ ...teacherPass, old: e.target.value })} />
-                  <button type="button" className="eye-btn" onClick={() => setShowTPass(!showTPass)} aria-label={showTPass ? "Hide password" : "Show password"}>
-                    {showTPass ? (
-                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg>
-                    ) : (
-                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
-                    )}
+                  <button type="button" className="eye-btn" onClick={() => setShowTPass(!showTPass)}>
+                    <EyeIcon visible={showTPass} />
                   </button>
                 </div>
-                <div className="password-wrapper">
-                  <input type={showTPass ? "text" : "password"} className="input-field" placeholder="New Password" value={teacherPass.new} onChange={(e) => setTeacherPass({ ...teacherPass, new: e.target.value })} />
-                </div>
-                <div className="password-wrapper">
-                  <input type={showTPass ? "text" : "password"} className="input-field" placeholder="Confirm New" value={teacherPass.confirm} onChange={(e) => setTeacherPass({ ...teacherPass, confirm: e.target.value })} />
-                </div>
+                <input type={showTPass ? "text" : "password"} className="input-field" placeholder="New Password" value={teacherPass.new} onChange={(e) => setTeacherPass({ ...teacherPass, new: e.target.value })} />
+                <input type={showTPass ? "text" : "password"} className="input-field" placeholder="Confirm New" value={teacherPass.confirm} onChange={(e) => setTeacherPass({ ...teacherPass, confirm: e.target.value })} />
                 <button type="submit" className="btn-submit">Update Securely</button>
               </form>
             </div>
 
             <div className="subject-tabs">
-              {currentUser.subjects.map((sub, index) => (
-                <button
-                  key={sub.code}
-                  className={`sub-tab ${activeSubject === index ? "active" : ""}`}
-                  onClick={() => setActiveSubject(index)}
-                >
-                  {sub.code} - {sub.title}
-                </button>
-              ))}
+              {usableTeacherSchedules.length === 0 ? (
+                <div className="meta-sub">No schedules found in Supabase yet.</div>
+              ) : (
+                usableTeacherSchedules.map((sub, index) => (
+                  <button
+                    key={sub.schedule_id}
+                    className={`sub-tab ${activeSubject === index ? "active" : ""}`}
+                    onClick={() => setActiveSubject(index)}
+                  >
+                    {sub.subject_code} · {sub.room_no || "TBA"} ({sub.schedule_id})
+                  </button>
+                ))
+              )}
             </div>
 
             <div className="tools-bar">
               <div className="print-options">
                 <input type="checkbox" id="photoToggle" checked={includePhotos} onChange={(e) => setIncludePhotos(e.target.checked)} />
-                <label htmlFor="photoToggle">Include Student Photos in PDF Export</label>
+                <label htmlFor="photoToggle">Include Photos</label>
+                <input type="checkbox" id="allDatesToggle" checked={showAllDates} onChange={(e) => setShowAllDates(e.target.checked)} />
+                <label htmlFor="allDatesToggle">All Dates</label>
               </div>
               <div className="export-group">
-                <input type="date" className="input-field calendar-input" value={teacherDate} onChange={(e) => setTeacherDate(e.target.value)} />
-                <button className="btn-pdf" onClick={handleDownloadPDF}>
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
-                  Export as PDF
-                </button>
+                {!showAllDates && (
+                  <input type="date" className="input-field calendar-input" value={teacherDate} onChange={(e) => setTeacherDate(e.target.value)} />
+                )}
+                <button type="button" className="btn-pdf" onClick={handleDownloadPDF}>Export as PDF</button>
               </div>
             </div>
 
@@ -876,48 +1435,49 @@ export default function App() {
               <div className="pdf-header">
                 <h1>ClassVerify Attendance Log</h1>
                 <div className="pdf-details">
-                  <p>Course Code: {currentUser.subjects[activeSubject].code}</p>
-                  <p>Course Title: {currentUser.subjects[activeSubject].title}</p>
-                  <p>Instructor: {currentUser.name}</p>
-                  <p>Date: {teacherDate}</p>
+                  <p>Course Code: {currentTeacherSub?.subject_code || "All Courses"}</p>
+                  <p>Schedule / Room: {currentTeacherSub ? `${currentTeacherSub.schedule_id} (${currentTeacherSub.room_no || "TBA"})` : "N/A"}</p>
+                  <p>Instructor: {currentUser.full_name}</p>
+                  <p>Date: {showAllDates ? "All Dates" : teacherDate}</p>
                 </div>
               </div>
 
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    {includePhotos && <th>Photo</th>}
-                    <th>Student Name</th>
-                    <th>Scan Time</th>
-                    <th>Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {visibleLogs.length === 0 ? (
+              <div className="table-scroll">
+                <table className="data-table">
+                  <thead>
                     <tr>
-                      <td className="empty-row" colSpan={includePhotos ? 4 : 3}>No attendance records for this date.</td>
+                      {includePhotos && <th>Photo</th>}
+                      <th>Student Name</th>
+                      <th>Scan Time</th>
+                      <th>Status</th>
                     </tr>
-                  ) : visibleLogs.map((log) => {
-                    let pillClass = "status-present";
-                    if (log.status === "Late") pillClass = "status-late";
-                    if (log.status === "Absent") pillClass = "status-absent";
-                    return (
-                      <tr key={log.id}>
-                        {includePhotos && (
+                  </thead>
+                  <tbody>
+                    {teacherVisibleLogs.length === 0 ? (
+                      <tr><td className="empty-row" colSpan={includePhotos ? 4 : 3}>No attendance records for this selection.</td></tr>
+                    ) : (
+                      teacherVisibleLogs.map((log) => (
+                        <tr key={log.log_id}>
+                          {includePhotos && (
+                            <td>
+                              <div className="photo-wrapper" onClick={() => setFullScreenPhoto(getInitials(log.student_name))}>
+                                <div className="photo-circle">{getInitials(log.student_name)}</div>
+                              </div>
+                            </td>
+                          )}
+                          <td className="student-name">{log.student_name}</td>
+                          <td>{formatTime(log.scan_time)}</td>
                           <td>
-                            <div className="photo-wrapper" onClick={() => setFullScreenPhoto(log.photo)}>
-                              <div className="photo-circle">{log.photo}</div>
-                            </div>
+                            <span className={`status-pill ${log.attendance_status === "Late" ? "status-late" : "status-present"}`}>
+                              {log.attendance_status}
+                            </span>
                           </td>
-                        )}
-                        <td className="student-name">{log.name}</td>
-                        <td>{log.time}</td>
-                        <td><span className={`status-pill ${pillClass}`}>{log.status}</span></td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
           </div>
         )}

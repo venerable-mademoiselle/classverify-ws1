@@ -1,72 +1,107 @@
 const API = (import.meta.env.VITE_API_URL || "http://localhost:3000") + "/api";
 
-export async function getAttendanceLogs(q = "", status = "") {
+async function request(path, options = {}) {
+  const res = await fetch(`${API}${path}`, options);
+  if (res.status === 204) return null;
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const error = new Error(data.error || "Request failed");
+    error.errors = data.errors || [];
+    throw error;
+  }
+  return data;
+}
+
+export function getAttendanceLogs({ q = "", status = "", schedule_id = "", date = "" } = {}) {
   const params = new URLSearchParams();
   if (q) params.set("q", q);
   if (status) params.set("status", status);
+  if (schedule_id) params.set("schedule_id", schedule_id);
+  if (date) params.set("date", date);
   const query = params.toString() ? `?${params.toString()}` : "";
-  const res = await fetch(`${API}/attendance-logs${query}`);
-  if (!res.ok) throw new Error("Failed to load attendance logs");
-  return res.json();
+  return request(`/attendance-logs${query}`);
 }
 
-export async function getAttendanceLogById(id) {
-  const res = await fetch(`${API}/attendance-logs/${id}`);
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.error || "Attendance log not found");
-  }
-  return res.json();
+export function getAttendanceLogById(id) {
+  return request(`/attendance-logs/${id}`);
 }
 
-export async function createAttendanceLog(payload) {
-  const res = await fetch(`${API}/attendance-logs`, {
+export function createAttendanceLog(payload) {
+  return request("/attendance-logs", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    const error = new Error(data.error || "Failed to create attendance log");
-    error.errors = data.errors || [];
-    throw error;
-  }
-  return data;
 }
 
-export async function updateAttendanceLog(id, payload) {
-  const res = await fetch(`${API}/attendance-logs/${id}`, {
+export function updateAttendanceLog(id, payload) {
+  return request(`/attendance-logs/${id}`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    const error = new Error(data.error || "Failed to update attendance log");
-    error.errors = data.errors || [];
-    throw error;
-  }
-  return data;
 }
 
-export async function deleteAttendanceLog(id) {
-  const res = await fetch(`${API}/attendance-logs/${id}`, {
-    method: "DELETE",
+export function deleteAttendanceLog(id) {
+  return request(`/attendance-logs/${id}`, { method: "DELETE" });
+}
+
+export function getStudents() {
+  return request("/students");
+}
+
+export function createStudent(payload) {
+  return request("/students", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
   });
-  if (!res.ok) {
-    const data = await res.json().catch(() => ({}));
-    throw new Error(data.error || "Failed to delete attendance log");
-  }
 }
 
-export async function getStudents() {
-  const res = await fetch(`${API}/students`);
-  if (!res.ok) throw new Error("Failed to load students");
-  return res.json();
+export function getInstructors() {
+  return request("/instructors");
 }
 
-export async function getSchedules() {
-  const res = await fetch(`${API}/schedules`);
-  if (!res.ok) throw new Error("Failed to load schedules");
-  return res.json();
+export function createInstructor(payload) {
+  return request("/instructors", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function getSchedules() {
+  return request("/schedules");
+}
+
+export function createSchedule(payload) {
+  return request("/schedules", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function loginStaff(payload) {
+  return request("/auth/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function createStaffAccount(payload) {
+  return request("/staff", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateStaffPassword(payload) {
+  return request("/staff/password", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
 }

@@ -152,6 +152,13 @@ export default function App() {
   const canvasLoader = useRef(null);
   const sessionTimerRef = useRef(null);
 
+  const teacherSchedules =
+    currentUser?.instructor_id
+      ? schedules.filter((s) => s.instructor_id === currentUser.instructor_id)
+      : schedules;
+
+  const currentTeacherSub = teacherSchedules[activeSubject] || null;
+
   const loadMasterData = async () => {
     try {
       const [st, ins, sc] = await Promise.all([getStudents(), getInstructors(), getSchedules()]);
@@ -163,15 +170,24 @@ export default function App() {
         setSelectedScheduleId(schedList[0].schedule_id);
       }
     } catch {
-      setLogsError("Could not reach the server. Check your connection.");
+      setLogsError("Cannot reach the server API. Check your connection.");
     }
   };
 
-  const loadLogs = async (qVal = searchQ, statusVal = statusFilter) => {
+  const loadTeacherLogs = async ({
+    q = searchQ,
+    status = statusFilter,
+    schedule_id = currentTeacherSub?.schedule_id || "",
+    date = showAllDates ? "" : teacherDate,
+  } = {}) => {
+    if (!schedule_id) {
+      setLogs([]);
+      return;
+    }
     setLogsLoading(true);
     setLogsError("");
     try {
-      const data = await getAttendanceLogs({ q: qVal, status: statusVal });
+      const data = await getAttendanceLogs({ q, status, schedule_id, date });
       setLogs(Array.isArray(data) ? data : []);
     } catch (err) {
       setLogsError(err.message || "Failed to load attendance logs");
@@ -183,7 +199,6 @@ export default function App() {
   useEffect(() => {
     document.title = "ClassVerify";
     loadMasterData();
-    loadLogs("", "");
     const fontLink = document.createElement("link");
     fontLink.href = "https://fonts.googleapis.com/css2?family=Libre+Barcode+128&display=swap";
     fontLink.rel = "stylesheet";
@@ -193,18 +208,24 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (view === "logs") {
-      const t = setTimeout(() => loadLogs(searchQ, statusFilter), 200);
-      return () => clearTimeout(t);
-    }
-  }, [view, searchQ, statusFilter]);
-
-  useEffect(() => {
     if (view === "admin" || view === "teacher") {
       loadMasterData();
-      loadLogs("", "");
     }
   }, [view, adminView]);
+
+  useEffect(() => {
+    if (view === "teacher" && currentTeacherSub?.schedule_id) {
+      const t = setTimeout(() => {
+        loadTeacherLogs({
+          q: searchQ,
+          status: statusFilter,
+          schedule_id: currentTeacherSub.schedule_id,
+          date: showAllDates ? "" : teacherDate,
+        });
+      }, 200);
+      return () => clearTimeout(t);
+    }
+  }, [view, currentTeacherSub?.schedule_id, searchQ, statusFilter, showAllDates, teacherDate]);
 
   useEffect(() => {
     let stream = null;
@@ -328,7 +349,6 @@ export default function App() {
         attendance_status: "Present",
       });
       setMessage("Identity Verified: Attendance Logged");
-      await loadLogs("", "");
     } catch (err) {
       setMessage(`Verification Failed: ${err.message}`);
     }
@@ -363,6 +383,8 @@ export default function App() {
       }
 
       setActiveSubject(0);
+      setSearchQ("");
+      setStatusFilter("");
       setCurrentUser(account);
       setView(account.role);
       setLoginData({ username: "", password: "" });
@@ -380,6 +402,7 @@ export default function App() {
       action: () => {
         setCurrentUser(null);
         setActiveSubject(0);
+        setLogs([]);
         setView("scanner");
         setScanStep(1);
         setBarcode("");
@@ -439,7 +462,7 @@ export default function App() {
       setModal({
         show: true,
         title: "Configuration Saved",
-        message: `Schedule ${roomConfig.schedule_id} (${roomConfig.subject_code}) saved to Supabase and deployed to the scanner.`,
+        message: `Schedule ${roomConfig.schedule_id} (${roomConfig.subject_code}) saved and deployed to the scanner.`,
         type: "info",
       });
     } catch (err) {
@@ -465,7 +488,7 @@ export default function App() {
       setModal({
         show: true,
         title: "Registration Complete",
-        message: `${enrollData.student_name} is now saved in Supabase and available in the student checklist.`,
+        message: `${enrollData.student_name} is now saved and ready in the student checklist.`,
         type: "info",
       });
       setEnrollData({ student_id: "", barcode: "", student_name: "", program: "", section: "" });
@@ -577,7 +600,7 @@ export default function App() {
         username: resetData.currentUsername.trim(),
         new_password: resetData.newPassword,
       });
-      setModal({ show: true, title: "Credentials Updated", message: `Password for ${resetData.currentUsername} has been reset in Supabase.`, type: "info" });
+      setModal({ show: true, title: "Credentials Updated", message: `Password for ${resetData.currentUsername} has been reset.`, type: "info" });
       setResetData({ currentUsername: "", newPassword: "", confirmPassword: "" });
     } catch (err) {
       setModal({ show: true, title: "Reset Failed", message: err.message, type: "error" });
@@ -612,7 +635,7 @@ export default function App() {
     setLogForm({
       log_id: null,
       student_id: students[0]?.student_id || "",
-      schedule_id: schedules[0]?.schedule_id || "",
+      schedule_id: currentTeacherSub?.schedule_id || teacherSchedules[0]?.schedule_id || "",
       photo_url: "",
       attendance_status: "Present",
     });
@@ -662,7 +685,7 @@ export default function App() {
         showToast("Attendance log added.");
       }
       setLogModalOpen(false);
-      await loadLogs(searchQ, statusFilter);
+      await loadTeacherLogs();
     } catch (err) {
       setLogFormErrors(err.errors?.length ? err.errors : [err.message]);
     }
@@ -679,7 +702,7 @@ export default function App() {
           await deleteAttendanceLog(log.log_id);
           setModal({ show: false, title: "", message: "", type: "info", action: null });
           showToast(`Deleted log #${log.log_id}.`);
-          await loadLogs(searchQ, statusFilter);
+          await loadTeacherLogs();
         } catch (err) {
           setModal({ show: true, title: "Delete Failed", message: err.message, type: "error", action: null });
         }
@@ -687,26 +710,10 @@ export default function App() {
     });
   };
 
-  const teacherSchedules =
-    currentUser?.instructor_id
-      ? schedules.filter((s) => s.instructor_id === currentUser.instructor_id)
-      : schedules;
-
-  const usableTeacherSchedules = teacherSchedules.length > 0 ? teacherSchedules : schedules;
-  const currentTeacherSub = usableTeacherSchedules[activeSubject] || null;
-
-  const teacherVisibleLogs = logs.filter((log) => {
-    const matchSchedule = currentTeacherSub ? log.schedule_id === currentTeacherSub.schedule_id : true;
-    const matchDate = showAllDates
-      ? true
-      : log.scan_time && String(log.scan_time).slice(0, 10) === teacherDate;
-    return matchSchedule && matchDate;
-  });
-
   const handleDownloadPDF = async () => {
     const element = document.getElementById("pdf-area");
     if (!element) return;
-    const code = currentTeacherSub?.subject_code || "AllCourses";
+    const code = currentTeacherSub?.subject_code || "Attendance";
     const filename = `${teacherDate}_${code}_Attendance_Log.pdf`;
     await ensureScript(
       pdfLoader,
@@ -788,7 +795,7 @@ export default function App() {
                 ))}
               </select>
 
-              <label className="field-label" htmlFor="log-schedule">Schedule</label>
+              <label className="field-label" htmlFor="log-schedule">Course Schedule</label>
               <select
                 id="log-schedule"
                 className="select-field"
@@ -796,9 +803,9 @@ export default function App() {
                 onChange={(e) => setLogForm({ ...logForm, schedule_id: e.target.value })}
               >
                 <option value="">Select Schedule</option>
-                {schedules.map((sc) => (
+                {teacherSchedules.map((sc) => (
                   <option key={sc.schedule_id} value={sc.schedule_id}>
-                    {sc.schedule_id} · {sc.subject_code} ({sc.room_no || "TBA"})
+                    {sc.subject_code} · {sc.room_no || "TBA"} ({sc.schedule_id})
                   </option>
                 ))}
               </select>
@@ -858,7 +865,7 @@ export default function App() {
       {showGreeting && (
         <div className="greeting-overlay">
           <h1 className="greeting-text">{greetingText}</h1>
-          <p className="greeting-sub">Loading your course timelines from Supabase...</p>
+          <p className="greeting-sub">Loading your assigned course logs...</p>
         </div>
       )}
 
@@ -869,7 +876,6 @@ export default function App() {
         </div>
         <div className="nav-links">
           <button className={`nav-btn ${view === "scanner" ? "active" : ""}`} onClick={() => setView("scanner")}>Scanner</button>
-          <button className={`nav-btn ${view === "logs" ? "active" : ""}`} onClick={() => setView("logs")}>Attendance Logs</button>
           {!currentUser ? (
             <button className={`nav-btn ${view === "login" ? "active" : ""}`} onClick={() => setView("login")}>Staff Login</button>
           ) : (
@@ -888,7 +894,7 @@ export default function App() {
 
       <main className={`main-content${view === "login" ? " center-stage" : ""}`}>
         {view === "scanner" && (
-          <div className="panel glass">
+          <div className="panel glass" onClick={() => hiddenInputRef.current?.focus()}>
             <div className="scanner-header-row">
               <div>
                 <h1 className="header-text">ClassVerify Station</h1>
@@ -899,13 +905,16 @@ export default function App() {
                 )}
               </div>
               {!activeTerminal && schedules.length > 0 && (
-                <div className="schedule-picker">
+                <div className="schedule-picker" onClick={(e) => e.stopPropagation()}>
                   <label className="field-label" htmlFor="scanner-sched">Active Schedule</label>
                   <select
                     id="scanner-sched"
                     className="select-field"
                     value={selectedScheduleId}
-                    onChange={(e) => setSelectedScheduleId(e.target.value)}
+                    onChange={(e) => {
+                      setSelectedScheduleId(e.target.value);
+                      hiddenInputRef.current?.focus();
+                    }}
                   >
                     {schedules.map((sc) => (
                       <option key={sc.schedule_id} value={sc.schedule_id}>
@@ -929,21 +938,16 @@ export default function App() {
                   </div>
 
                   {scanStep === 1 ? (
-                    <form onSubmit={handleBarcodeSubmit} className="fade-in stack-center scanner-form">
-                      <label className="field-label" htmlFor="barcode-input">Scan or enter Barcode ID</label>
-                      <div className="barcode-input-row">
-                        <input
-                          id="barcode-input"
-                          type="text"
-                          className="input-field"
-                          placeholder="Scan University ID Barcode..."
-                          value={barcode}
-                          onChange={(e) => setBarcode(e.target.value)}
-                          ref={hiddenInputRef}
-                          autoFocus
-                        />
-                        <button type="submit" className="btn-submit barcode-submit-btn">Verify ID</button>
-                      </div>
+                    <form onSubmit={handleBarcodeSubmit} className="fade-in stack-center">
+                      <input
+                        type="text"
+                        className="hidden-input"
+                        value={barcode}
+                        onChange={(e) => setBarcode(e.target.value)}
+                        ref={hiddenInputRef}
+                        autoFocus
+                        aria-label="University ID barcode scanner"
+                      />
                       <div className={`prompt-text${barcode || isScanning ? " prompt-live" : ""}`}>
                         {isScanning ? "Authenticating Barcode..." : "Please scan your University ID"}
                       </div>
@@ -960,98 +964,6 @@ export default function App() {
                   )}
                 </>
               )}
-            </div>
-          </div>
-        )}
-
-        {view === "logs" && (
-          <div className="panel glass">
-            <div className="crud-header">
-              <div>
-                <h1 className="header-text">Attendance Logs</h1>
-                <p className="sub-text">Live records from Supabase PostgreSQL with search, filter, and full CRUD.</p>
-              </div>
-              <div className="crud-header-actions">
-                <button type="button" className="sub-tab" onClick={() => { loadMasterData(); loadLogs(searchQ, statusFilter); }}>Sync DB</button>
-                <button type="button" className="btn-pdf" onClick={openAddLogModal}>+ Add Log</button>
-              </div>
-            </div>
-
-            {banner && <div className="success-banner">{banner}</div>}
-            {logsError && <div className="form-error-box">{logsError}</div>}
-
-            <div className="tools-bar">
-              <div className="crud-search-group">
-                <label className="sr-only" htmlFor="log-search">Search logs</label>
-                <input
-                  id="log-search"
-                  type="text"
-                  className="input-field search-input"
-                  placeholder="Search student name, ID, barcode, or subject..."
-                  value={searchQ}
-                  onChange={(e) => setSearchQ(e.target.value)}
-                />
-                <label className="sr-only" htmlFor="log-status-filter">Filter by status</label>
-                <select
-                  id="log-status-filter"
-                  className="select-field status-select"
-                  value={statusFilter}
-                  onChange={(e) => setStatusFilter(e.target.value)}
-                >
-                  <option value="">All Statuses</option>
-                  <option value="Present">Present</option>
-                  <option value="Late">Late</option>
-                </select>
-              </div>
-            </div>
-
-            <div className="table-scroll">
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>ID</th>
-                    <th>Student</th>
-                    <th>Subject / Room</th>
-                    <th>Scan Time</th>
-                    <th>Status</th>
-                    <th>Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {logsLoading ? (
-                    <tr><td className="empty-row" colSpan={6}>Loading attendance logs...</td></tr>
-                  ) : logs.length === 0 ? (
-                    <tr><td className="empty-row" colSpan={6}>No matching attendance logs found.</td></tr>
-                  ) : (
-                    logs.map((log) => (
-                      <tr key={log.log_id}>
-                        <td>#{log.log_id}</td>
-                        <td>
-                          <div className="student-name">{log.student_name}</div>
-                          <div className="meta-sub">{log.student_id} · {log.section || "No Section"}</div>
-                        </td>
-                        <td>
-                          <div className="student-name">{log.subject_code}</div>
-                          <div className="meta-sub">{log.room_no || "TBA"} · {log.instructor_name || "No Instructor"}</div>
-                        </td>
-                        <td>{formatTime(log.scan_time)}</td>
-                        <td>
-                          <span className={`status-pill ${log.attendance_status === "Late" ? "status-late" : "status-present"}`}>
-                            {log.attendance_status}
-                          </span>
-                        </td>
-                        <td>
-                          <div className="row-actions">
-                            <button type="button" className="btn-mini" onClick={() => openDetailLog(log.log_id)}>View</button>
-                            <button type="button" className="btn-mini btn-mini-edit" onClick={() => openEditLogModal(log)}>Edit</button>
-                            <button type="button" className="btn-mini btn-mini-del" onClick={() => confirmDeleteLog(log)}>Delete</button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
             </div>
           </div>
         )}
@@ -1109,12 +1021,12 @@ export default function App() {
             {adminView === "config" && (
               <div className="fade-in">
                 <h1 className="header-text">Room Terminal Configuration</h1>
-                <p className="sub-text">Save a room schedule to Supabase and check the enrolled students allowed to scan.</p>
+                <p className="sub-text">Save a room schedule and check the enrolled students allowed to scan.</p>
                 <form onSubmit={handleSaveConfig}>
                   <div className="grid-2">
                     <div className="field-block">
                       <label className="field-label">Schedule ID</label>
-                      <input type="text" className="input-field" placeholder="e.g. SCH-101" value={roomConfig.schedule_id} onChange={(e) => setRoomConfig({ ...roomConfig, schedule_id: e.target.value })} />
+                      <input type="text" className="input-field" placeholder="e.g. SCH-105" value={roomConfig.schedule_id} onChange={(e) => setRoomConfig({ ...roomConfig, schedule_id: e.target.value })} />
                     </div>
                     <div className="field-block">
                       <label className="field-label">Subject Code</label>
@@ -1182,16 +1094,16 @@ export default function App() {
             {adminView === "enroll" && (
               <div className="fade-in">
                 <h1 className="header-text">Student Enrollment</h1>
-                <p className="sub-text">Register a student directly into Supabase with separate Student ID and Barcode ID.</p>
+                <p className="sub-text">Register a student with separate Student ID and Barcode ID.</p>
                 <form onSubmit={handleEnrollStudent}>
                   <div className="grid-2">
                     <div className="field-block">
                       <label className="field-label">Student ID Number</label>
-                      <input type="text" className="input-field" placeholder="e.g. 202410440" value={enrollData.student_id} onChange={(e) => setEnrollData({ ...enrollData, student_id: e.target.value })} />
+                      <input type="text" className="input-field" placeholder="e.g. 202410016" value={enrollData.student_id} onChange={(e) => setEnrollData({ ...enrollData, student_id: e.target.value })} />
                     </div>
                     <div className="field-block">
                       <label className="field-label">Barcode ID</label>
-                      <input type="text" className="input-field" placeholder="e.g. BC-202410440" value={enrollData.barcode} onChange={(e) => setEnrollData({ ...enrollData, barcode: e.target.value })} />
+                      <input type="text" className="input-field" placeholder="e.g. BC-202410016" value={enrollData.barcode} onChange={(e) => setEnrollData({ ...enrollData, barcode: e.target.value })} />
                     </div>
                     <div className="field-block">
                       <label className="field-label">Full Legal Name</label>
@@ -1218,16 +1130,16 @@ export default function App() {
             {adminView === "instructor" && (
               <div className="fade-in">
                 <h1 className="header-text">Instructor Registration</h1>
-                <p className="sub-text">Save an instructor to Supabase and generate a downloadable barcode image.</p>
+                <p className="sub-text">Save an instructor and generate a downloadable barcode image.</p>
                 <form onSubmit={handleRegisterInstructor}>
                   <div className="grid-2">
                     <div className="field-block">
                       <label className="field-label">Instructor ID Number</label>
-                      <input type="text" className="input-field" placeholder="e.g. INS-001" value={instructorData.instructor_id} onChange={(e) => setInstructorData({ ...instructorData, instructor_id: e.target.value, generated_barcode: "" })} disabled={isRegistered} />
+                      <input type="text" className="input-field" placeholder="e.g. INS-004" value={instructorData.instructor_id} onChange={(e) => setInstructorData({ ...instructorData, instructor_id: e.target.value, generated_barcode: "" })} disabled={isRegistered} />
                     </div>
                     <div className="field-block">
                       <label className="field-label">Instructor Name</label>
-                      <input type="text" className="input-field" placeholder="e.g. Dr. Rowell Artiaga" value={instructorData.name} onChange={(e) => setInstructorData({ ...instructorData, name: e.target.value })} disabled={isRegistered} />
+                      <input type="text" className="input-field" placeholder="e.g. Elena Cruz" value={instructorData.name} onChange={(e) => setInstructorData({ ...instructorData, name: e.target.value })} disabled={isRegistered} />
                     </div>
                   </div>
 
@@ -1253,12 +1165,12 @@ export default function App() {
             {adminView === "staff" && (
               <div className="fade-in">
                 <h1 className="header-text">Add Staff Account</h1>
-                <p className="sub-text">Create a login account saved directly in Supabase. Instructors can also be assigned a schedule and student checklist.</p>
+                <p className="sub-text">Create a login account saved directly in the database. Instructors can also be assigned a schedule and student checklist.</p>
                 <form onSubmit={handleAddStaff}>
                   <div className="grid-2">
                     <div className="field-block">
                       <label className="field-label">Full Name</label>
-                      <input type="text" className="input-field" placeholder="e.g. Sir Rowell" value={newStaff.full_name} onChange={(e) => setNewStaff({ ...newStaff, full_name: e.target.value })} />
+                      <input type="text" className="input-field" placeholder="e.g. Jose Santos" value={newStaff.full_name} onChange={(e) => setNewStaff({ ...newStaff, full_name: e.target.value })} />
                     </div>
                     <div className="field-block">
                       <label className="field-label">Role</label>
@@ -1270,12 +1182,12 @@ export default function App() {
                     </div>
                     <div className="field-block">
                       <label className="field-label">Username</label>
-                      <input type="text" className="input-field" placeholder="e.g. rartiaga" value={newStaff.username} onChange={(e) => setNewStaff({ ...newStaff, username: e.target.value })} />
+                      <input type="text" className="input-field" placeholder="e.g. jsantos" value={newStaff.username} onChange={(e) => setNewStaff({ ...newStaff, username: e.target.value })} />
                     </div>
                     <div className="field-block">
                       <label className="field-label">Password</label>
                       <div className="password-wrapper">
-                        <input type={showStaffPassword ? "text" : "password"} className="input-field" placeholder="Enter password" value={newStaff.password} onChange={(e) => setNewStaff({ ...newStaff, password: e.target.value })} />
+                        <input type={showStaffPassword ? "text" : "password"} className="input-field" placeholder="e.g. teacher" value={newStaff.password} onChange={(e) => setNewStaff({ ...newStaff, password: e.target.value })} />
                         <button type="button" className="eye-btn" onClick={() => setShowStaffPassword(!showStaffPassword)}>
                           <EyeIcon visible={showStaffPassword} />
                         </button>
@@ -1289,11 +1201,11 @@ export default function App() {
                       <div className="grid-2">
                         <div className="field-block">
                           <label className="field-label">Instructor ID</label>
-                          <input type="text" className="input-field" placeholder="e.g. INS-002" value={newStaff.instructor_id} onChange={(e) => setNewStaff({ ...newStaff, instructor_id: e.target.value })} />
+                          <input type="text" className="input-field" placeholder="e.g. INS-004" value={newStaff.instructor_id} onChange={(e) => setNewStaff({ ...newStaff, instructor_id: e.target.value })} />
                         </div>
                         <div className="field-block">
                           <label className="field-label">Schedule ID</label>
-                          <input type="text" className="input-field" placeholder="e.g. SCH-201" value={newStaff.schedule_id} onChange={(e) => setNewStaff({ ...newStaff, schedule_id: e.target.value })} />
+                          <input type="text" className="input-field" placeholder="e.g. SCH-105" value={newStaff.schedule_id} onChange={(e) => setNewStaff({ ...newStaff, schedule_id: e.target.value })} />
                         </div>
                         <div className="field-block">
                           <label className="field-label">Subject Code</label>
@@ -1352,11 +1264,11 @@ export default function App() {
             {adminView === "reset" && (
               <div className="fade-in">
                 <h1 className="header-text">Reset Credentials</h1>
-                <p className="sub-text">Update the password of a registered staff account in Supabase.</p>
+                <p className="sub-text">Update the password of a registered staff account.</p>
                 <form onSubmit={handleResetCreds} className="form-narrow">
                   <div className="field-block">
                     <label className="field-label">Staff Username</label>
-                    <input type="text" className="input-field" placeholder="e.g. teacher" value={resetData.currentUsername} onChange={(e) => setResetData({ ...resetData, currentUsername: e.target.value })} />
+                    <input type="text" className="input-field" placeholder="e.g. jsantos" value={resetData.currentUsername} onChange={(e) => setResetData({ ...resetData, currentUsername: e.target.value })} />
                   </div>
                   <div className="field-block">
                     <label className="field-label">New Password</label>
@@ -1382,8 +1294,8 @@ export default function App() {
           <div className="panel glass">
             <div className="teacher-top">
               <div>
-                <h1 className="header-text">Course Timelines</h1>
-                <p className="sub-text">Logged in as {currentUser.full_name}. Select a course to inspect live attendance logs.</p>
+                <h1 className="header-text">Course Attendance Logs</h1>
+                <p className="sub-text">Logged in as {currentUser.full_name}. Manage attendance records for your assigned courses.</p>
               </div>
               <form onSubmit={handleTeacherPassChange} className="pass-card">
                 <h2>CHANGE PASSWORD</h2>
@@ -1399,11 +1311,14 @@ export default function App() {
               </form>
             </div>
 
+            {banner && <div className="success-banner">{banner}</div>}
+            {logsError && <div className="form-error-box">{logsError}</div>}
+
             <div className="subject-tabs">
-              {usableTeacherSchedules.length === 0 ? (
-                <div className="meta-sub">No schedules found in Supabase yet.</div>
+              {teacherSchedules.length === 0 ? (
+                <div className="meta-sub">No courses assigned to this account yet.</div>
               ) : (
-                usableTeacherSchedules.map((sub, index) => (
+                teacherSchedules.map((sub, index) => (
                   <button
                     key={sub.schedule_id}
                     className={`sub-tab ${activeSubject === index ? "active" : ""}`}
@@ -1413,6 +1328,33 @@ export default function App() {
                   </button>
                 ))
               )}
+            </div>
+
+            <div className="tools-bar">
+              <div className="crud-search-group">
+                <label className="sr-only" htmlFor="log-search">Search logs</label>
+                <input
+                  id="log-search"
+                  type="text"
+                  className="input-field search-input"
+                  placeholder="Search student name, ID, or barcode..."
+                  value={searchQ}
+                  onChange={(e) => setSearchQ(e.target.value)}
+                />
+                <label className="sr-only" htmlFor="log-status-filter">Filter by status</label>
+                <select
+                  id="log-status-filter"
+                  className="select-field status-select"
+                  value={statusFilter}
+                  onChange={(e) => setStatusFilter(e.target.value)}
+                >
+                  <option value="">All Statuses</option>
+                  <option value="Present">Present</option>
+                  <option value="Late">Late</option>
+                </select>
+                <button type="button" className="sub-tab" onClick={() => { loadMasterData(); loadTeacherLogs(); }}>Sync DB</button>
+                <button type="button" className="btn-pdf" onClick={openAddLogModal}>+ Add Log</button>
+              </div>
             </div>
 
             <div className="tools-bar">
@@ -1435,7 +1377,7 @@ export default function App() {
               <div className="pdf-header">
                 <h1>ClassVerify Attendance Log</h1>
                 <div className="pdf-details">
-                  <p>Course Code: {currentTeacherSub?.subject_code || "All Courses"}</p>
+                  <p>Course Code: {currentTeacherSub?.subject_code || "N/A"}</p>
                   <p>Schedule / Room: {currentTeacherSub ? `${currentTeacherSub.schedule_id} (${currentTeacherSub.room_no || "TBA"})` : "N/A"}</p>
                   <p>Instructor: {currentUser.full_name}</p>
                   <p>Date: {showAllDates ? "All Dates" : teacherDate}</p>
@@ -1450,13 +1392,16 @@ export default function App() {
                       <th>Student Name</th>
                       <th>Scan Time</th>
                       <th>Status</th>
+                      <th className="no-export">Actions</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {teacherVisibleLogs.length === 0 ? (
-                      <tr><td className="empty-row" colSpan={includePhotos ? 4 : 3}>No attendance records for this selection.</td></tr>
+                    {logsLoading ? (
+                      <tr><td className="empty-row" colSpan={includePhotos ? 5 : 4}>Loading attendance records...</td></tr>
+                    ) : logs.length === 0 ? (
+                      <tr><td className="empty-row" colSpan={includePhotos ? 5 : 4}>No attendance records match this filter.</td></tr>
                     ) : (
-                      teacherVisibleLogs.map((log) => (
+                      logs.map((log) => (
                         <tr key={log.log_id}>
                           {includePhotos && (
                             <td>
@@ -1465,12 +1410,22 @@ export default function App() {
                               </div>
                             </td>
                           )}
-                          <td className="student-name">{log.student_name}</td>
+                          <td>
+                            <div className="student-name">{log.student_name}</div>
+                            <div className="meta-sub">{log.student_id} · {log.section || "No Section"}</div>
+                          </td>
                           <td>{formatTime(log.scan_time)}</td>
                           <td>
                             <span className={`status-pill ${log.attendance_status === "Late" ? "status-late" : "status-present"}`}>
                               {log.attendance_status}
                             </span>
+                          </td>
+                          <td className="no-export">
+                            <div className="row-actions">
+                              <button type="button" className="btn-mini" onClick={() => openDetailLog(log.log_id)}>View</button>
+                              <button type="button" className="btn-mini btn-mini-edit" onClick={() => openEditLogModal(log)}>Edit</button>
+                              <button type="button" className="btn-mini btn-mini-del" onClick={() => confirmDeleteLog(log)}>Delete</button>
+                            </div>
                           </td>
                         </tr>
                       ))

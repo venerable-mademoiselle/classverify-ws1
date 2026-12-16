@@ -635,3 +635,5 @@ textarea:focus-visible {
   .barcode-input-row { flex-direction: column; }
   .status-select { width: 100%; }
 }
+
+.pdf-container.exporting .no-export { display: none; }

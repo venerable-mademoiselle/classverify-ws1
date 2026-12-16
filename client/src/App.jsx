@@ -94,6 +94,29 @@ function EyeIcon({ visible }) {
   );
 }
 
+function FaceIdSvg({ size = 34 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="faceid-glyph">
+      <path d="M4 8V6a2 2 0 0 1 2-2h2"></path>
+      <path d="M16 4h2a2 2 0 0 1 2 2v2"></path>
+      <path d="M20 16v2a2 2 0 0 1-2 2h-2"></path>
+      <path d="M8 20H6a2 2 0 0 1-2-2v-2"></path>
+      <line x1="9" y1="9" x2="9" y2="10.5"></line>
+      <line x1="15" y1="9" x2="15" y2="10.5"></line>
+      <path d="M12 9.5v3.2a1 1 0 0 1-1 1"></path>
+      <path d="M9.5 15.5a3.5 3.5 0 0 0 5 0"></path>
+    </svg>
+  );
+}
+
+function CheckSvg({ size = 28 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round">
+      <polyline points="20 6 9 17 4 12" className="island-check-path"></polyline>
+    </svg>
+  );
+}
+
 const emptyTerminal = {
   subject_code: "",
   time_start: "08:00",
@@ -145,7 +168,6 @@ export default function App() {
   const [logs, setLogs] = useState([]);
   const [logsLoading, setLogsLoading] = useState(false);
   const [logsError, setLogsError] = useState("");
-  const [banner, setBanner] = useState("");
 
   const [searchQ, setSearchQ] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
@@ -179,8 +201,16 @@ export default function App() {
   const [showTPass, setShowTPass] = useState(false);
 
   const [currentUser, setCurrentUser] = useState(null);
-  const [showGreeting, setShowGreeting] = useState(false);
-  const [greetingText, setGreetingText] = useState("");
+
+  const [island, setIsland] = useState({
+    show: false,
+    closing: false,
+    mode: "success",
+    phase: "verified",
+    title: "",
+    subtitle: "",
+    id: 0,
+  });
 
   const [modal, setModal] = useState({ show: false, title: "", message: "", type: "info", action: null });
   const [fullScreenPhoto, setFullScreenPhoto] = useState(null);
@@ -199,6 +229,68 @@ export default function App() {
   const pdfLoader = useRef(null);
   const canvasLoader = useRef(null);
   const sessionTimerRef = useRef(null);
+  const islandTimersRef = useRef([]);
+
+  const clearIslandTimers = () => {
+    islandTimersRef.current.forEach((t) => clearTimeout(t));
+    islandTimersRef.current = [];
+  };
+
+  const dismissIsland = () => {
+    clearIslandTimers();
+    setIsland((prev) => (prev.show ? { ...prev, closing: true } : prev));
+    const hideTimer = setTimeout(() => {
+      setIsland((prev) => ({ ...prev, show: false, closing: false }));
+    }, 280);
+    islandTimersRef.current.push(hideTimer);
+  };
+
+  const triggerIsland = (mode, title, subtitle = "", duration = 3400) => {
+    clearIslandTimers();
+    const nextId = Date.now();
+
+    if (mode === "faceid") {
+      setIsland({
+        show: true,
+        closing: false,
+        mode: "faceid",
+        phase: "scanning",
+        title: "Face ID",
+        subtitle: "Verifying credentials...",
+        id: nextId,
+      });
+
+      const verifyTimer = setTimeout(() => {
+        setIsland((prev) =>
+          prev.id === nextId
+            ? { ...prev, phase: "verified", title, subtitle }
+            : prev
+        );
+      }, 720);
+
+      const closeTimer = setTimeout(() => {
+        dismissIsland();
+      }, 2700);
+
+      islandTimersRef.current.push(verifyTimer, closeTimer);
+      return;
+    }
+
+    setIsland({
+      show: true,
+      closing: false,
+      mode,
+      phase: "verified",
+      title,
+      subtitle,
+      id: nextId,
+    });
+
+    const closeTimer = setTimeout(() => {
+      dismissIsland();
+    }, duration);
+    islandTimersRef.current.push(closeTimer);
+  };
 
   const sortedStudents = [...students].sort((a, b) =>
     String(a.student_name || "").localeCompare(String(b.student_name || ""))
@@ -267,7 +359,10 @@ export default function App() {
     fontLink.rel = "stylesheet";
     document.head.appendChild(fontLink);
     const timer = setInterval(() => setTime(new Date()), 1000);
-    return () => clearInterval(timer);
+    return () => {
+      clearInterval(timer);
+      clearIslandTimers();
+    };
   }, []);
 
   useEffect(() => {
@@ -333,11 +428,6 @@ export default function App() {
     return loaderRef.current;
   };
 
-  const showToast = (text) => {
-    setBanner(text);
-    setTimeout(() => setBanner(""), 3200);
-  };
-
   const startTerminalCountdown = () => {
     if (sessionTimerRef.current) return;
     sessionTimerRef.current = setTimeout(() => {
@@ -360,22 +450,12 @@ export default function App() {
     if (activeTerminal && activeTerminal.allowed_barcodes.length > 0) {
       const allowed = activeTerminal.allowed_barcodes.includes(scanned);
       if (!allowed && !matchedInstructor) {
-        setModal({
-          show: true,
-          title: "Scan Rejected",
-          message: "This Barcode ID is not in the checklist or assigned instructor for this room.",
-          type: "error",
-        });
+        triggerIsland("error", "Scan Rejected", "Barcode ID is not listed for this room terminal.");
         setBarcode("");
         return;
       }
     } else if (!matchedStudent && !matchedInstructor) {
-      setModal({
-        show: true,
-        title: "Barcode Not Found",
-        message: "No enrolled student matches this Barcode ID. Enroll the student first.",
-        type: "error",
-      });
+      triggerIsland("error", "Barcode Not Found", "Enroll this student before scanning.");
       setBarcode("");
       return;
     }
@@ -383,6 +463,7 @@ export default function App() {
     if (matchedInstructor) {
       startTerminalCountdown();
       setMessage("Instructor Verified: 30-Minute Session Started");
+      triggerIsland("success", "Instructor Verified", "30-minute attendance window is now active.");
       setBarcode("");
       return;
     }
@@ -400,7 +481,7 @@ export default function App() {
     setMessage("");
 
     if (!autoSchedule?.schedule_id) {
-      setMessage("Verification Failed: No programmed schedule found");
+      triggerIsland("error", "No Active Schedule", "Configure a room schedule first.");
       return;
     }
 
@@ -416,8 +497,10 @@ export default function App() {
         attendance_status: computedStatus,
       });
       setMessage(`Identity Verified: Marked ${computedStatus} (${autoSchedule.subject_code})`);
+      triggerIsland("faceid", `Marked ${computedStatus}`, `${autoSchedule.subject_code} · Attendance Recorded`);
     } catch (err) {
       setMessage(`Verification Failed: ${err.message}`);
+      triggerIsland("error", "Verification Failed", err.message);
     }
 
     setTimeout(() => {
@@ -431,7 +514,7 @@ export default function App() {
   const handleLogin = async (e) => {
     e.preventDefault();
     if (!loginData.username || !loginData.password) {
-      setModal({ show: true, title: "Missing Information", message: "Enter both your Username and Password.", type: "error" });
+      triggerIsland("error", "Missing Information", "Enter both your Username and Password.");
       return;
     }
 
@@ -441,13 +524,9 @@ export default function App() {
         password: loginData.password,
       });
 
-      if (account.role === "teacher") {
-        const hour = new Date().getHours();
-        const greet = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
-        setGreetingText(`${greet}, ${account.full_name}`);
-        setShowGreeting(true);
-        setTimeout(() => setShowGreeting(false), 2400);
-      }
+      const hour = new Date().getHours();
+      const greet = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+      triggerIsland("faceid", `${greet}, ${account.full_name}`, "Authenticated");
 
       setActiveSubject(0);
       setSearchQ("");
@@ -456,7 +535,7 @@ export default function App() {
       setView(account.role);
       setLoginData({ username: "", password: "" });
     } catch (err) {
-      setModal({ show: true, title: "Access Denied", message: err.message, type: "error" });
+      triggerIsland("error", "Access Denied", err.message || "Invalid username or password");
     }
   };
 
@@ -464,7 +543,7 @@ export default function App() {
     setModal({
       show: true,
       title: "Confirm Logout",
-      message: "Are you sure you want to log out?",
+      message: "Are you sure you want to log out of your session?",
       type: "warn",
       action: () => {
         setCurrentUser(null);
@@ -475,6 +554,7 @@ export default function App() {
         setBarcode("");
         setMessage("");
         setModal({ show: false, title: "", message: "", type: "info", action: null });
+        triggerIsland("success", "Signed Out", "Returned to ClassVerify Station.");
       },
     });
   };
@@ -506,7 +586,7 @@ export default function App() {
   const handleSaveConfig = async (e) => {
     e.preventDefault();
     if (!roomConfig.subject_code || !roomConfig.room_no || !roomConfig.instructor_id || !roomConfig.time_start) {
-      setModal({ show: true, title: "Incomplete Fields", message: "Complete subject code, room number, time start, and instructor.", type: "error" });
+      triggerIsland("error", "Incomplete Fields", "Fill in subject code, room, time start, and instructor.");
       return;
     }
 
@@ -527,16 +607,16 @@ export default function App() {
       });
       setTerminalClosed(false);
       await loadMasterData();
-      setModal({
-        show: true,
-        title: "Configuration Saved",
-        message: `Assigned Schedule ID: ${saved.schedule_id} (${saved.subject_code} in ${saved.room_no}). Terminal will follow its scheduled time automatically.`,
-        type: "info",
-      });
+      triggerIsland(
+        "success",
+        `Deployed ${saved.schedule_id}`,
+        `${saved.subject_code} in ${saved.room_no} saved to database.`,
+        4600
+      );
       setRoomConfig(emptyTerminal);
       setConfigStudentSearch("");
     } catch (err) {
-      setModal({ show: true, title: "Save Failed", message: err.message, type: "error" });
+      triggerIsland("error", "Save Failed", err.message);
     }
   };
 
@@ -549,7 +629,7 @@ export default function App() {
     }
 
     if (!enrollData.student_id || !enrollData.student_name || !enrollData.program || !enrollData.section) {
-      setModal({ show: true, title: "Missing Fields", message: "Fill in Student ID, Full Legal Name, Program, and Section.", type: "error" });
+      triggerIsland("error", "Missing Fields", "Fill in Student ID, Full Name, Program, and Section.");
       return;
     }
 
@@ -566,8 +646,9 @@ export default function App() {
         generated_barcode: saved.barcode,
       }));
       setIsStudentSaved(true);
+      triggerIsland("success", "Student Enrolled", `Generated Barcode: ${saved.barcode}`, 4200);
     } catch (err) {
-      setModal({ show: true, title: "Registration Failed", message: err.message, type: "error" });
+      triggerIsland("error", "Registration Failed", err.message);
     } finally {
       setIsStudentSaving(false);
     }
@@ -585,6 +666,7 @@ export default function App() {
     link.download = `Student_Barcode_${enrollData.student_id}.png`;
     link.href = canvas.toDataURL("image/png");
     link.click();
+    triggerIsland("success", "Barcode Downloaded", `Saved for ${enrollData.student_id}.`);
   };
 
   const handleRegisterInstructor = async (e) => {
@@ -595,7 +677,7 @@ export default function App() {
       return;
     }
     if (!instructorData.name || !instructorData.instructor_id) {
-      setModal({ show: true, title: "Missing Fields", message: "Enter both Instructor ID and Instructor Name.", type: "error" });
+      triggerIsland("error", "Missing Fields", "Enter both Instructor ID and Instructor Name.");
       return;
     }
 
@@ -608,8 +690,9 @@ export default function App() {
       await loadMasterData();
       setInstructorData((prev) => ({ ...prev, generated_barcode: prev.instructor_id.trim() }));
       setIsRegistered(true);
+      triggerIsland("success", "Instructor Saved", `${instructorData.name.trim()} added to database.`);
     } catch (err) {
-      setModal({ show: true, title: "Save Failed", message: err.message, type: "error" });
+      triggerIsland("error", "Save Failed", err.message);
     } finally {
       setIsGenerating(false);
     }
@@ -627,12 +710,13 @@ export default function App() {
     link.download = `Instructor_Barcode_${instructorData.instructor_id}.png`;
     link.href = canvas.toDataURL("image/png");
     link.click();
+    triggerIsland("success", "Barcode Downloaded", `Saved for ${instructorData.instructor_id}.`);
   };
 
   const handleAddStaff = async (e) => {
     e.preventDefault();
     if (!newStaff.full_name || !newStaff.role || !newStaff.username || !newStaff.password) {
-      setModal({ show: true, title: "Missing Fields", message: "Fill in Full Name, Role, Username, and Password.", type: "error" });
+      triggerIsland("error", "Missing Fields", "Fill in Full Name, Role, Username, and Password.");
       return;
     }
 
@@ -650,30 +734,23 @@ export default function App() {
           allowed_barcodes: newStaff.selected_students,
         });
       }
-      const schedNote = saved.generated_schedule_id
-        ? ` Assigned Schedule ID: ${saved.generated_schedule_id}.`
-        : "";
-      setModal({
-        show: true,
-        title: "Account Created",
-        message: `${saved.full_name} saved to database and can now log in as ${saved.username}.${schedNote}`,
-        type: "info",
-      });
+      const schedNote = saved.generated_schedule_id ? ` · ${saved.generated_schedule_id}` : "";
+      triggerIsland("success", "Account Created", `${saved.username} ready to log in${schedNote}`, 4500);
       setNewStaff(emptyStaff);
       setStaffStudentSearch("");
     } catch (err) {
-      setModal({ show: true, title: "Account Failed", message: err.message, type: "error" });
+      triggerIsland("error", "Account Failed", err.message);
     }
   };
 
   const handleResetCreds = async (e) => {
     e.preventDefault();
     if (!resetData.currentUsername || !resetData.newPassword || !resetData.confirmPassword) {
-      setModal({ show: true, title: "Incomplete Fields", message: "Fill in all fields to reset credentials.", type: "error" });
+      triggerIsland("error", "Incomplete Fields", "Fill in all fields to reset credentials.");
       return;
     }
     if (resetData.newPassword !== resetData.confirmPassword) {
-      setModal({ show: true, title: "Password Mismatch", message: "The new passwords do not match.", type: "error" });
+      triggerIsland("error", "Password Mismatch", "The new passwords do not match.");
       return;
     }
 
@@ -682,26 +759,21 @@ export default function App() {
         username: resetData.currentUsername.trim(),
         new_password: resetData.newPassword,
       });
-      setModal({
-        show: true,
-        title: "Credentials Updated",
-        message: `Password for ${resetData.currentUsername.trim()} is now updated in the database.`,
-        type: "info",
-      });
+      triggerIsland("success", "Credentials Updated", `Password reset for ${resetData.currentUsername.trim()}.`);
       setResetData({ currentUsername: "", newPassword: "", confirmPassword: "" });
     } catch (err) {
-      setModal({ show: true, title: "Reset Failed", message: err.message, type: "error" });
+      triggerIsland("error", "Reset Failed", err.message);
     }
   };
 
   const handleTeacherPassChange = async (e) => {
     e.preventDefault();
     if (!teacherPass.old || !teacherPass.new || !teacherPass.confirm) {
-      setModal({ show: true, title: "Incomplete Fields", message: "Fill in all password fields.", type: "error" });
+      triggerIsland("error", "Incomplete Fields", "Fill in all password fields.");
       return;
     }
     if (teacherPass.new !== teacherPass.confirm) {
-      setModal({ show: true, title: "Password Mismatch", message: "The new passwords do not match.", type: "error" });
+      triggerIsland("error", "Password Mismatch", "The new passwords do not match.");
       return;
     }
 
@@ -711,10 +783,10 @@ export default function App() {
         old_password: teacherPass.old,
         new_password: teacherPass.new,
       });
-      setModal({ show: true, title: "Success", message: "Your password has been updated in the database.", type: "info" });
+      triggerIsland("success", "Password Changed", "Your new password is saved.");
       setTeacherPass({ old: "", new: "", confirm: "" });
     } catch (err) {
-      setModal({ show: true, title: "Update Failed", message: err.message, type: "error" });
+      triggerIsland("error", "Update Failed", err.message);
     }
   };
 
@@ -747,7 +819,7 @@ export default function App() {
       const data = await getAttendanceLogById(id);
       setDetailLog(data);
     } catch (err) {
-      setModal({ show: true, title: "Not Found", message: err.message, type: "error" });
+      triggerIsland("error", "Not Found", err.message);
     }
   };
 
@@ -766,10 +838,10 @@ export default function App() {
     try {
       if (logForm.log_id) {
         await updateAttendanceLog(logForm.log_id, logForm);
-        showToast("Attendance log updated.");
+        triggerIsland("success", "Log Updated", `Attendance log #${logForm.log_id} saved.`);
       } else {
         await createAttendanceLog(logForm);
-        showToast("Attendance log added.");
+        triggerIsland("success", "Log Added", "New attendance record saved.");
       }
       setLogModalOpen(false);
       await loadTeacherLogs();
@@ -788,10 +860,11 @@ export default function App() {
         try {
           await deleteAttendanceLog(log.log_id);
           setModal({ show: false, title: "", message: "", type: "info", action: null });
-          showToast(`Deleted log #${log.log_id}.`);
+          triggerIsland("success", "Log Deleted", `Removed record #${log.log_id}.`);
           await loadTeacherLogs();
         } catch (err) {
-          setModal({ show: true, title: "Delete Failed", message: err.message, type: "error", action: null });
+          setModal({ show: false, title: "", message: "", type: "info", action: null });
+          triggerIsland("error", "Delete Failed", err.message);
         }
       },
     });
@@ -807,21 +880,27 @@ export default function App() {
       "https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js",
       () => window.html2pdf
     );
+
+    const prevScroll = window.scrollY;
+    window.scrollTo(0, 0);
     element.classList.add("exporting");
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+
     try {
       await window.html2pdf()
         .set({
-          margin: [0.5, 0.5, 0.5, 0.5],
+          margin: [0.45, 0.45, 0.45, 0.45],
           filename,
           image: { type: "jpeg", quality: 0.98 },
-          html2canvas: { scale: 2, useCORS: true, scrollY: 0 },
+          html2canvas: { scale: 2, useCORS: true, scrollX: 0, scrollY: 0 },
           jsPDF: { unit: "in", format: "letter", orientation: "portrait" },
         })
         .from(element)
         .save();
+      triggerIsland("success", "PDF Exported", filename);
     } finally {
       element.classList.remove("exporting");
+      window.scrollTo(0, prevScroll);
     }
   };
 
@@ -829,6 +908,47 @@ export default function App() {
 
   return (
     <div className="app-wrapper">
+      {island.show && (
+        <div className="dynamic-island-wrap">
+          <div
+            key={island.id}
+            onClick={dismissIsland}
+            className={`dynamic-island ${
+              island.mode === "faceid" ? "island-faceid enter-faceid" : `island-pill enter-${island.mode}`
+            }${island.closing ? " closing" : ""}`}
+          >
+            {island.mode === "faceid" ? (
+              <>
+                <div className={`faceid-stage ${island.phase}`}>
+                  {island.phase === "scanning" ? (
+                    <>
+                      <FaceIdSvg size={36} />
+                      <span className="faceid-beam"></span>
+                    </>
+                  ) : (
+                    <CheckSvg size={34} />
+                  )}
+                </div>
+                <div className="faceid-label">{island.title}</div>
+                <div className={`faceid-status${island.phase === "scanning" ? " scanning-txt" : ""}`}>
+                  {island.subtitle}
+                </div>
+              </>
+            ) : (
+              <>
+                <div className={`island-badge ${island.mode === "error" ? "err" : "ok"}`}>
+                  {island.mode === "error" ? <FaceIdSvg size={22} /> : <CheckSvg size={22} />}
+                </div>
+                <div className="island-copy">
+                  <div className="island-title">{island.title}</div>
+                  {island.subtitle && <div className="island-sub">{island.subtitle}</div>}
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
       {fullScreenPhoto && (
         <div className="fullscreen-overlay" onClick={() => setFullScreenPhoto(null)}>
           <div className="fullscreen-photo">{fullScreenPhoto}</div>
@@ -949,13 +1069,6 @@ export default function App() {
         </div>
       )}
 
-      {showGreeting && (
-        <div className="greeting-overlay">
-          <h1 className="greeting-text">{greetingText}</h1>
-          <p className="greeting-sub">Loading your assigned course logs...</p>
-        </div>
-      )}
-
       <nav className="top-nav">
         <div className="nav-brand">ClassVerify</div>
         <div className="clock-display">
@@ -1062,7 +1175,7 @@ export default function App() {
               <button
                 type="button"
                 className="forgot-link link-btn"
-                onClick={() => setModal({ show: true, title: "Account Recovery", message: "Contact the System Administrator to reset your credentials.", type: "info" })}
+                onClick={() => triggerIsland("success", "Account Recovery", "Contact your System Administrator to reset credentials.")}
               >
                 Forgot Credentials?
               </button>
@@ -1419,7 +1532,6 @@ export default function App() {
               </form>
             </div>
 
-            {banner && <div className="success-banner">{banner}</div>}
             {logsError && <div className="form-error-box">{logsError}</div>}
 
             <div className="subject-tabs">

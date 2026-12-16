@@ -639,3 +639,244 @@ textarea:focus-visible {
 .pdf-container.exporting .no-export { display: none; }
 
 .checklist-search { padding: 11px 14px; margin-bottom: 12px; font-size: 14px; }
+
+.pdf-container.exporting .table-scroll {
+  overflow: visible !important;
+}
+
+.pdf-container.exporting .data-table tbody tr {
+  animation: none !important;
+  opacity: 1 !important;
+  transform: none !important;
+}
+
+.pdf-container.exporting .data-table td,
+.pdf-container.exporting .data-table th {
+  color: #0f172a !important;
+}
+
+.modal-box {
+  animation: iosModalPop 0.45s cubic-bezier(0.22, 1.28, 0.36, 1) forwards;
+}
+
+.modal-icon {
+  animation: iosIconPulse 0.55s cubic-bezier(0.22, 1.35, 0.36, 1) forwards;
+}
+
+.dynamic-island-wrap {
+  position: fixed;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 900;
+  pointer-events: none;
+  display: flex;
+  justify-content: center;
+  width: calc(100% - 24px);
+  max-width: 420px;
+}
+
+.dynamic-island {
+  pointer-events: auto;
+  cursor: pointer;
+  background: #05070b;
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 24px 55px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  transform-origin: top center;
+  will-change: transform, opacity;
+  overflow: hidden;
+}
+
+.dynamic-island.island-pill {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 20px 12px 14px;
+  border-radius: 999px;
+  min-width: 270px;
+  max-width: 400px;
+}
+
+.dynamic-island.island-faceid {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 20px 28px;
+  border-radius: 36px;
+  min-width: 240px;
+  max-width: 320px;
+  text-align: center;
+}
+
+.dynamic-island.enter-success {
+  animation: islandExpand 0.48s cubic-bezier(0.22, 1.28, 0.36, 1) forwards;
+}
+
+.dynamic-island.enter-error {
+  animation: islandExpand 0.38s cubic-bezier(0.22, 1.25, 0.36, 1) forwards, islandShake 0.46s ease-in-out 0.32s;
+}
+
+.dynamic-island.enter-faceid {
+  animation: islandFaceExpand 0.52s cubic-bezier(0.22, 1.25, 0.36, 1) forwards;
+}
+
+.dynamic-island.closing {
+  animation: islandCollapse 0.28s cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+
+.island-badge {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  flex: 0 0 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.island-badge.ok {
+  background: rgba(34, 197, 94, 0.18);
+  color: #4ade80;
+  box-shadow: 0 0 18px rgba(34, 197, 94, 0.35);
+}
+
+.island-badge.err {
+  background: rgba(239, 68, 68, 0.2);
+  color: #f87171;
+  box-shadow: 0 0 18px rgba(239, 68, 68, 0.35);
+}
+
+.island-copy {
+  display: flex;
+  flex-direction: column;
+  text-align: left;
+  min-width: 0;
+}
+
+.island-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: #ffffff;
+  line-height: 1.25;
+}
+
+.island-sub {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: #94a3b8;
+  line-height: 1.35;
+  margin-top: 2px;
+}
+
+.faceid-stage {
+  position: relative;
+  width: 66px;
+  height: 66px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.35s ease, box-shadow 0.35s ease;
+}
+
+.faceid-stage.scanning {
+  background: rgba(56, 189, 248, 0.14);
+  color: #38bdf8;
+  box-shadow: 0 0 24px rgba(56, 189, 248, 0.35);
+}
+
+.faceid-stage.verified {
+  background: rgba(34, 197, 94, 0.2);
+  color: #4ade80;
+  box-shadow: 0 0 28px rgba(34, 197, 94, 0.48);
+  animation: iosIconPulse 0.45s cubic-bezier(0.22, 1.35, 0.36, 1);
+}
+
+.faceid-glyph {
+  animation: facePulse 0.75s ease-in-out infinite alternate;
+}
+
+.faceid-beam {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  height: 2px;
+  background: #38bdf8;
+  box-shadow: 0 0 12px 3px rgba(56, 189, 248, 0.8);
+  border-radius: 999px;
+  animation: faceBeam 0.75s ease-in-out infinite alternate;
+}
+
+.island-check-path {
+  stroke-dasharray: 48;
+  stroke-dashoffset: 48;
+  animation: drawCheck 0.42s ease-out 0.08s forwards;
+}
+
+.faceid-label {
+  font-size: 15px;
+  font-weight: 700;
+  color: #ffffff;
+  letter-spacing: -0.2px;
+}
+
+.faceid-status {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #4ade80;
+}
+
+.faceid-status.scanning-txt {
+  color: #38bdf8;
+}
+
+@keyframes iosModalPop {
+  0% { opacity: 0; transform: scale(0.84) translateY(18px); }
+  100% { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+@keyframes iosIconPulse {
+  0% { transform: scale(0.6); opacity: 0.4; }
+  65% { transform: scale(1.1); opacity: 1; }
+  100% { transform: scale(1); opacity: 1; }
+}
+
+@keyframes islandExpand {
+  0% { opacity: 0; transform: scaleX(0.45) scaleY(0.55) translateY(-18px); }
+  100% { opacity: 1; transform: scaleX(1) scaleY(1) translateY(0); }
+}
+
+@keyframes islandFaceExpand {
+  0% { opacity: 0; transform: scale(0.42) translateY(-24px); border-radius: 999px; }
+  100% { opacity: 1; transform: scale(1) translateY(0); border-radius: 36px; }
+}
+
+@keyframes islandCollapse {
+  0% { opacity: 1; transform: scale(1) translateY(0); }
+  100% { opacity: 0; transform: scale(0.55) translateY(-20px); }
+}
+
+@keyframes islandShake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-10px); }
+  40% { transform: translateX(9px); }
+  60% { transform: translateX(-7px); }
+  80% { transform: translateX(5px); }
+}
+
+@keyframes facePulse {
+  0% { transform: scale(0.92); opacity: 0.82; }
+  100% { transform: scale(1.04); opacity: 1; }
+}
+
+@keyframes faceBeam {
+  0% { top: 14px; }
+  100% { top: 50px; }
+}
+
+@keyframes drawCheck {
+  to { stroke-dashoffset: 0; }
+}

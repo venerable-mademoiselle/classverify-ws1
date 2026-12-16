@@ -39,6 +39,47 @@ const formatTime = (value) => {
   return d.toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 };
 
+const parseTimeToMinutes = (t) => {
+  if (!t) return 0;
+  const parts = String(t).split(":");
+  return Number(parts[0] || 0) * 60 + Number(parts[1] || 0);
+};
+
+const formatScheduleTime = (t) => {
+  if (!t) return "";
+  const [hStr, mStr] = String(t).split(":");
+  const h = Number(hStr || 0);
+  const m = String(mStr || "00").padStart(2, "0");
+  const suffix = h >= 12 ? "PM" : "AM";
+  const hour12 = h % 12 === 0 ? 12 : h % 12;
+  return `${hour12}:${m} ${suffix}`;
+};
+
+const resolveAutoSchedule = (allSchedules, nowDate, deployedTerminal) => {
+  if (!allSchedules || allSchedules.length === 0) return null;
+
+  let pool = allSchedules;
+  if (deployedTerminal?.room_no) {
+    const roomOnly = allSchedules.filter((s) => s.room_no === deployedTerminal.room_no);
+    if (roomOnly.length > 0) pool = roomOnly;
+  }
+
+  const ordered = [...pool].sort(
+    (a, b) => parseTimeToMinutes(a.time_start) - parseTimeToMinutes(b.time_start)
+  );
+
+  const nowMins = nowDate.getHours() * 60 + nowDate.getMinutes();
+  let chosen = null;
+
+  for (const sc of ordered) {
+    if (parseTimeToMinutes(sc.time_start) <= nowMins) {
+      chosen = sc;
+    }
+  }
+
+  return chosen || ordered[0];
+};
+
 function EyeIcon({ visible }) {
   return visible ? (
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -54,7 +95,6 @@ function EyeIcon({ visible }) {
 }
 
 const emptyTerminal = {
-  schedule_id: "",
   subject_code: "",
   time_start: "08:00",
   room_no: "",
@@ -69,6 +109,27 @@ const emptyLogForm = {
   schedule_id: "",
   photo_url: "",
   attendance_status: "Present",
+};
+
+const emptyEnroll = {
+  student_id: "",
+  student_name: "",
+  program: "",
+  section: "",
+  generated_barcode: "",
+};
+
+const emptyStaff = {
+  full_name: "",
+  role: "",
+  username: "",
+  password: "",
+  instructor_id: "",
+  subject_code: "",
+  time_start: "08:00",
+  room_no: "",
+  building_name: "IIT Building",
+  selected_students: [],
 };
 
 export default function App() {
@@ -95,35 +156,21 @@ export default function App() {
 
   const [barcode, setBarcode] = useState("");
   const [message, setMessage] = useState("");
-  const [selectedScheduleId, setSelectedScheduleId] = useState("");
   const [roomConfig, setRoomConfig] = useState(emptyTerminal);
   const [activeTerminal, setActiveTerminal] = useState(null);
   const [terminalClosed, setTerminalClosed] = useState(false);
+  const [configStudentSearch, setConfigStudentSearch] = useState("");
+  const [staffStudentSearch, setStaffStudentSearch] = useState("");
 
-  const [enrollData, setEnrollData] = useState({
-    student_id: "",
-    barcode: "",
-    student_name: "",
-    program: "",
-    section: "",
-  });
+  const [enrollData, setEnrollData] = useState(emptyEnroll);
+  const [isStudentSaved, setIsStudentSaved] = useState(false);
+  const [isStudentSaving, setIsStudentSaving] = useState(false);
+
   const [instructorData, setInstructorData] = useState({ name: "", instructor_id: "", generated_barcode: "" });
   const [isRegistered, setIsRegistered] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
 
-  const [newStaff, setNewStaff] = useState({
-    full_name: "",
-    role: "",
-    username: "",
-    password: "",
-    instructor_id: "",
-    schedule_id: "",
-    subject_code: "",
-    time_start: "08:00",
-    room_no: "",
-    building_name: "IIT Building",
-    selected_students: [],
-  });
+  const [newStaff, setNewStaff] = useState(emptyStaff);
   const [resetData, setResetData] = useState({ currentUsername: "", newPassword: "", confirmPassword: "" });
 
   const [loginData, setLoginData] = useState({ username: "", password: "" });
@@ -146,11 +193,31 @@ export default function App() {
   const [teacherPass, setTeacherPass] = useState({ old: "", new: "", confirm: "" });
 
   const barcodeRef = useRef(null);
+  const studentBarcodeRef = useRef(null);
   const videoRef = useRef(null);
   const hiddenInputRef = useRef(null);
   const pdfLoader = useRef(null);
   const canvasLoader = useRef(null);
   const sessionTimerRef = useRef(null);
+
+  const sortedStudents = [...students].sort((a, b) =>
+    String(a.student_name || "").localeCompare(String(b.student_name || ""))
+  );
+
+  const filterChecklist = (term) => {
+    const q = term.trim().toLowerCase();
+    if (!q) return sortedStudents;
+    return sortedStudents.filter(
+      (st) =>
+        String(st.student_id || "").toLowerCase().includes(q) ||
+        String(st.student_name || "").toLowerCase().includes(q)
+    );
+  };
+
+  const configFilteredStudents = filterChecklist(configStudentSearch);
+  const staffFilteredStudents = filterChecklist(staffStudentSearch);
+
+  const autoSchedule = resolveAutoSchedule(schedules, time, activeTerminal);
 
   const teacherSchedules =
     currentUser?.instructor_id
@@ -164,11 +231,7 @@ export default function App() {
       const [st, ins, sc] = await Promise.all([getStudents(), getInstructors(), getSchedules()]);
       setStudents(Array.isArray(st) ? st : []);
       setInstructors(Array.isArray(ins) ? ins : []);
-      const schedList = Array.isArray(sc) ? sc : [];
-      setSchedules(schedList);
-      if (schedList.length > 0 && !selectedScheduleId) {
-        setSelectedScheduleId(schedList[0].schedule_id);
-      }
+      setSchedules(Array.isArray(sc) ? sc : []);
     } catch {
       setLogsError("Cannot reach the server API. Check your connection.");
     }
@@ -208,7 +271,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (view === "admin" || view === "teacher") {
+    if (view === "admin" || view === "teacher" || view === "scanner") {
       loadMasterData();
     }
   }, [view, adminView]);
@@ -291,7 +354,8 @@ export default function App() {
     if (!scanned || terminalClosed) return;
 
     const matchedStudent = students.find((s) => s.barcode === scanned);
-    const matchedInstructor = activeTerminal && scanned === activeTerminal.instructor_id;
+    const activeInstructorId = activeTerminal?.instructor_id || autoSchedule?.instructor_id;
+    const matchedInstructor = activeInstructorId && scanned === activeInstructorId;
 
     if (activeTerminal && activeTerminal.allowed_barcodes.length > 0) {
       const allowed = activeTerminal.allowed_barcodes.includes(scanned);
@@ -299,7 +363,7 @@ export default function App() {
         setModal({
           show: true,
           title: "Scan Rejected",
-          message: "This Barcode ID is not in the checklist or assigned instructor for this terminal.",
+          message: "This Barcode ID is not in the checklist or assigned instructor for this room.",
           type: "error",
         });
         setBarcode("");
@@ -335,20 +399,23 @@ export default function App() {
     setTimeout(() => setIsFlashing(false), 450);
     setMessage("");
 
-    const activeSchedId = activeTerminal?.schedule_id || selectedScheduleId;
-    if (!activeSchedId) {
-      setMessage("Verification Failed: Select or deploy a schedule first");
+    if (!autoSchedule?.schedule_id) {
+      setMessage("Verification Failed: No programmed schedule found");
       return;
     }
+
+    const nowMins = time.getHours() * 60 + time.getMinutes();
+    const startMins = parseTimeToMinutes(autoSchedule.time_start);
+    const computedStatus = nowMins > startMins + 15 ? "Late" : "Present";
 
     try {
       await createAttendanceLog({
         barcode: barcode.trim(),
-        schedule_id: activeSchedId,
+        schedule_id: autoSchedule.schedule_id,
         photo_url: `captures/${barcode.trim()}_${Date.now()}.jpg`,
-        attendance_status: "Present",
+        attendance_status: computedStatus,
       });
-      setMessage("Identity Verified: Attendance Logged");
+      setMessage(`Identity Verified: Marked ${computedStatus} (${autoSchedule.subject_code})`);
     } catch (err) {
       setMessage(`Verification Failed: ${err.message}`);
     }
@@ -438,15 +505,14 @@ export default function App() {
 
   const handleSaveConfig = async (e) => {
     e.preventDefault();
-    if (!roomConfig.schedule_id || !roomConfig.subject_code || !roomConfig.room_no || !roomConfig.instructor_id || !roomConfig.time_start) {
-      setModal({ show: true, title: "Incomplete Fields", message: "Complete schedule ID, subject code, time, room, and instructor.", type: "error" });
+    if (!roomConfig.subject_code || !roomConfig.room_no || !roomConfig.instructor_id || !roomConfig.time_start) {
+      setModal({ show: true, title: "Incomplete Fields", message: "Complete subject code, room number, time start, and instructor.", type: "error" });
       return;
     }
 
     const matchedIns = instructors.find((i) => i.instructor_id === roomConfig.instructor_id);
     try {
-      await createSchedule({
-        schedule_id: roomConfig.schedule_id,
+      const saved = await createSchedule({
         subject_code: roomConfig.subject_code,
         time_start: roomConfig.time_start,
         room_no: roomConfig.room_no,
@@ -455,16 +521,20 @@ export default function App() {
         instructor_name: matchedIns?.instructor_name || "",
       });
 
-      setActiveTerminal({ ...roomConfig });
-      setSelectedScheduleId(roomConfig.schedule_id);
+      setActiveTerminal({
+        ...roomConfig,
+        schedule_id: saved.schedule_id,
+      });
       setTerminalClosed(false);
       await loadMasterData();
       setModal({
         show: true,
         title: "Configuration Saved",
-        message: `Schedule ${roomConfig.schedule_id} (${roomConfig.subject_code}) saved and deployed to the scanner.`,
+        message: `Assigned Schedule ID: ${saved.schedule_id} (${saved.subject_code} in ${saved.room_no}). Terminal will follow its scheduled time automatically.`,
         type: "info",
       });
+      setRoomConfig(emptyTerminal);
+      setConfigStudentSearch("");
     } catch (err) {
       setModal({ show: true, title: "Save Failed", message: err.message, type: "error" });
     }
@@ -472,29 +542,49 @@ export default function App() {
 
   const handleEnrollStudent = async (e) => {
     e.preventDefault();
-    if (!enrollData.student_id || !enrollData.barcode || !enrollData.student_name || !enrollData.program || !enrollData.section) {
-      setModal({ show: true, title: "Missing Fields", message: "Fill in Student ID, Barcode ID, Name, Program, and Section.", type: "error" });
+    if (isStudentSaved) {
+      setEnrollData(emptyEnroll);
+      setIsStudentSaved(false);
       return;
     }
 
+    if (!enrollData.student_id || !enrollData.student_name || !enrollData.program || !enrollData.section) {
+      setModal({ show: true, title: "Missing Fields", message: "Fill in Student ID, Full Legal Name, Program, and Section.", type: "error" });
+      return;
+    }
+
+    setIsStudentSaving(true);
     try {
-      await createStudent({
+      const saved = await createStudent({
         student_id: enrollData.student_id.trim(),
-        barcode: enrollData.barcode.trim(),
         student_name: enrollData.student_name.trim(),
         section: `${enrollData.program} ${enrollData.section.trim()}`,
       });
       await loadMasterData();
-      setModal({
-        show: true,
-        title: "Registration Complete",
-        message: `${enrollData.student_name} is now saved and ready in the student checklist.`,
-        type: "info",
-      });
-      setEnrollData({ student_id: "", barcode: "", student_name: "", program: "", section: "" });
+      setEnrollData((prev) => ({
+        ...prev,
+        generated_barcode: saved.barcode,
+      }));
+      setIsStudentSaved(true);
     } catch (err) {
       setModal({ show: true, title: "Registration Failed", message: err.message, type: "error" });
+    } finally {
+      setIsStudentSaving(false);
     }
+  };
+
+  const downloadStudentBarcodeImage = async () => {
+    if (!studentBarcodeRef.current) return;
+    await ensureScript(
+      canvasLoader,
+      "https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js",
+      () => window.html2canvas
+    );
+    const canvas = await window.html2canvas(studentBarcodeRef.current, { backgroundColor: "#ffffff" });
+    const link = document.createElement("a");
+    link.download = `Student_Barcode_${enrollData.student_id}.png`;
+    link.href = canvas.toDataURL("image/png");
+    link.click();
   };
 
   const handleRegisterInstructor = async (e) => {
@@ -547,38 +637,30 @@ export default function App() {
     }
 
     try {
-      await createStaffAccount(newStaff);
+      const saved = await createStaffAccount(newStaff);
       await loadMasterData();
-      if (newStaff.role === "Instructor" && newStaff.schedule_id && newStaff.selected_students.length > 0) {
+      if (newStaff.role === "Instructor" && saved.generated_schedule_id && newStaff.selected_students.length > 0) {
         setActiveTerminal({
-          schedule_id: newStaff.schedule_id,
+          schedule_id: saved.generated_schedule_id,
           subject_code: newStaff.subject_code,
           time_start: newStaff.time_start,
           room_no: newStaff.room_no,
           building_name: newStaff.building_name,
-          instructor_id: newStaff.instructor_id,
+          instructor_id: saved.instructor_id,
           allowed_barcodes: newStaff.selected_students,
         });
       }
+      const schedNote = saved.generated_schedule_id
+        ? ` Assigned Schedule ID: ${saved.generated_schedule_id}.`
+        : "";
       setModal({
         show: true,
         title: "Account Created",
-        message: `${newStaff.full_name} can now log in immediately as ${newStaff.username}.`,
+        message: `${saved.full_name} saved to database and can now log in as ${saved.username}.${schedNote}`,
         type: "info",
       });
-      setNewStaff({
-        full_name: "",
-        role: "",
-        username: "",
-        password: "",
-        instructor_id: "",
-        schedule_id: "",
-        subject_code: "",
-        time_start: "08:00",
-        room_no: "",
-        building_name: "IIT Building",
-        selected_students: [],
-      });
+      setNewStaff(emptyStaff);
+      setStaffStudentSearch("");
     } catch (err) {
       setModal({ show: true, title: "Account Failed", message: err.message, type: "error" });
     }
@@ -600,7 +682,12 @@ export default function App() {
         username: resetData.currentUsername.trim(),
         new_password: resetData.newPassword,
       });
-      setModal({ show: true, title: "Credentials Updated", message: `Password for ${resetData.currentUsername} has been reset.`, type: "info" });
+      setModal({
+        show: true,
+        title: "Credentials Updated",
+        message: `Password for ${resetData.currentUsername.trim()} is now updated in the database.`,
+        type: "info",
+      });
       setResetData({ currentUsername: "", newPassword: "", confirmPassword: "" });
     } catch (err) {
       setModal({ show: true, title: "Reset Failed", message: err.message, type: "error" });
@@ -624,7 +711,7 @@ export default function App() {
         old_password: teacherPass.old,
         new_password: teacherPass.new,
       });
-      setModal({ show: true, title: "Success", message: "Your password has been updated.", type: "info" });
+      setModal({ show: true, title: "Success", message: "Your password has been updated in the database.", type: "info" });
       setTeacherPass({ old: "", new: "", confirm: "" });
     } catch (err) {
       setModal({ show: true, title: "Update Failed", message: err.message, type: "error" });
@@ -634,7 +721,7 @@ export default function App() {
   const openAddLogModal = () => {
     setLogForm({
       log_id: null,
-      student_id: students[0]?.student_id || "",
+      student_id: sortedStudents[0]?.student_id || "",
       schedule_id: currentTeacherSub?.schedule_id || teacherSchedules[0]?.schedule_id || "",
       photo_url: "",
       attendance_status: "Present",
@@ -788,9 +875,9 @@ export default function App() {
                 onChange={(e) => setLogForm({ ...logForm, student_id: e.target.value })}
               >
                 <option value="">Select Student</option>
-                {students.map((st) => (
+                {sortedStudents.map((st) => (
                   <option key={st.student_id} value={st.student_id}>
-                    {st.student_name} ({st.student_id} · {st.barcode})
+                    {st.student_name} ({st.student_id})
                   </option>
                 ))}
               </select>
@@ -895,36 +982,12 @@ export default function App() {
       <main className={`main-content${view === "login" ? " center-stage" : ""}`}>
         {view === "scanner" && (
           <div className="panel glass" onClick={() => hiddenInputRef.current?.focus()}>
-            <div className="scanner-header-row">
-              <div>
-                <h1 className="header-text">ClassVerify Station</h1>
-                {activeTerminal && !terminalClosed && (
-                  <div className="terminal-chip">
-                    {activeTerminal.room_no} · {activeTerminal.subject_code} · {activeTerminal.schedule_id}
-                  </div>
-                )}
+            <h1 className="header-text">ClassVerify Station</h1>
+            {autoSchedule && !terminalClosed && (
+              <div className="terminal-chip">
+                {autoSchedule.room_no || "Room TBA"} · {autoSchedule.subject_code} · {autoSchedule.schedule_id} · {formatScheduleTime(autoSchedule.time_start)}
               </div>
-              {!activeTerminal && schedules.length > 0 && (
-                <div className="schedule-picker" onClick={(e) => e.stopPropagation()}>
-                  <label className="field-label" htmlFor="scanner-sched">Active Schedule</label>
-                  <select
-                    id="scanner-sched"
-                    className="select-field"
-                    value={selectedScheduleId}
-                    onChange={(e) => {
-                      setSelectedScheduleId(e.target.value);
-                      hiddenInputRef.current?.focus();
-                    }}
-                  >
-                    {schedules.map((sc) => (
-                      <option key={sc.schedule_id} value={sc.schedule_id}>
-                        {sc.subject_code} · {sc.room_no || "TBA"} ({sc.schedule_id})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
-            </div>
+            )}
 
             <div className="scanner-display">
               {terminalClosed ? (
@@ -1021,13 +1084,9 @@ export default function App() {
             {adminView === "config" && (
               <div className="fade-in">
                 <h1 className="header-text">Room Terminal Configuration</h1>
-                <p className="sub-text">Save a room schedule and check the enrolled students allowed to scan.</p>
+                <p className="sub-text">Program a room schedule. Schedule ID is generated automatically after saving.</p>
                 <form onSubmit={handleSaveConfig}>
                   <div className="grid-2">
-                    <div className="field-block">
-                      <label className="field-label">Schedule ID</label>
-                      <input type="text" className="input-field" placeholder="e.g. SCH-105" value={roomConfig.schedule_id} onChange={(e) => setRoomConfig({ ...roomConfig, schedule_id: e.target.value })} />
-                    </div>
                     <div className="field-block">
                       <label className="field-label">Subject Code</label>
                       <input type="text" className="input-field" placeholder="e.g. WS1" value={roomConfig.subject_code} onChange={(e) => setRoomConfig({ ...roomConfig, subject_code: e.target.value })} />
@@ -1044,32 +1103,39 @@ export default function App() {
                       <label className="field-label">Time Start</label>
                       <input type="time" className="input-field" value={roomConfig.time_start} onChange={(e) => setRoomConfig({ ...roomConfig, time_start: e.target.value })} />
                     </div>
-                    <div className="field-block">
-                      <label className="field-label">Assigned Instructor</label>
-                      <select className="select-field" value={roomConfig.instructor_id} onChange={(e) => setRoomConfig({ ...roomConfig, instructor_id: e.target.value })}>
-                        <option value="">Select Instructor from Database</option>
-                        {instructors.map((ins) => (
-                          <option key={ins.instructor_id} value={ins.instructor_id}>
-                            {ins.instructor_name} ({ins.instructor_id})
-                          </option>
-                        ))}
-                      </select>
-                    </div>
+                  </div>
+                  <div className="field-block">
+                    <label className="field-label">Assigned Instructor</label>
+                    <select className="select-field" value={roomConfig.instructor_id} onChange={(e) => setRoomConfig({ ...roomConfig, instructor_id: e.target.value })}>
+                      <option value="">Select Instructor from Database</option>
+                      {instructors.map((ins) => (
+                        <option key={ins.instructor_id} value={ins.instructor_id}>
+                          {ins.instructor_name} ({ins.instructor_id})
+                        </option>
+                      ))}
+                    </select>
                   </div>
 
                   <div className="checklist-box">
                     <div className="checklist-top">
-                      <span className="field-label">Allowed Students Checklist ({roomConfig.allowed_barcodes.length} selected)</span>
+                      <span className="field-label">Allowed Students ({roomConfig.allowed_barcodes.length} selected)</span>
                       <div className="row-actions">
-                        <button type="button" className="btn-mini" onClick={() => setRoomConfig((p) => ({ ...p, allowed_barcodes: students.map((s) => s.barcode) }))}>Select All</button>
+                        <button type="button" className="btn-mini" onClick={() => setRoomConfig((p) => ({ ...p, allowed_barcodes: sortedStudents.map((s) => s.barcode) }))}>Select All</button>
                         <button type="button" className="btn-mini" onClick={() => setRoomConfig((p) => ({ ...p, allowed_barcodes: [] }))}>Clear</button>
                       </div>
                     </div>
+                    <input
+                      type="text"
+                      className="input-field checklist-search"
+                      placeholder="Search Student ID or name..."
+                      value={configStudentSearch}
+                      onChange={(e) => setConfigStudentSearch(e.target.value)}
+                    />
                     <div className="checklist-grid">
-                      {students.length === 0 ? (
-                        <div className="meta-sub">No students in database yet. Enroll students first.</div>
+                      {configFilteredStudents.length === 0 ? (
+                        <div className="meta-sub">No matching students found.</div>
                       ) : (
-                        students.map((st) => (
+                        configFilteredStudents.map((st) => (
                           <label key={st.student_id} className="checklist-item">
                             <input
                               type="checkbox"
@@ -1078,7 +1144,7 @@ export default function App() {
                             />
                             <span>
                               <strong>{st.student_name}</strong>
-                              <small>{st.student_id} · Barcode: {st.barcode}</small>
+                              <small>{st.student_id}</small>
                             </span>
                           </label>
                         ))
@@ -1094,35 +1160,74 @@ export default function App() {
             {adminView === "enroll" && (
               <div className="fade-in">
                 <h1 className="header-text">Student Enrollment</h1>
-                <p className="sub-text">Register a student with separate Student ID and Barcode ID.</p>
+                <p className="sub-text">Save a student record and automatically generate a downloadable barcode image.</p>
                 <form onSubmit={handleEnrollStudent}>
                   <div className="grid-2">
                     <div className="field-block">
                       <label className="field-label">Student ID Number</label>
-                      <input type="text" className="input-field" placeholder="e.g. 202410016" value={enrollData.student_id} onChange={(e) => setEnrollData({ ...enrollData, student_id: e.target.value })} />
-                    </div>
-                    <div className="field-block">
-                      <label className="field-label">Barcode ID</label>
-                      <input type="text" className="input-field" placeholder="e.g. BC-202410016" value={enrollData.barcode} onChange={(e) => setEnrollData({ ...enrollData, barcode: e.target.value })} />
-                    </div>
-                    <div className="field-block">
-                      <label className="field-label">Full Legal Name</label>
-                      <input type="text" className="input-field" placeholder="e.g. Dela Cruz, Juan" value={enrollData.student_name} onChange={(e) => setEnrollData({ ...enrollData, student_name: e.target.value })} />
+                      <input
+                        type="text"
+                        className="input-field"
+                        placeholder="e.g. 202410016"
+                        value={enrollData.student_id}
+                        onChange={(e) => setEnrollData({ ...enrollData, student_id: e.target.value, generated_barcode: "" })}
+                        disabled={isStudentSaved}
+                      />
                     </div>
                     <div className="field-block">
                       <label className="field-label">Program & Section</label>
                       <div className="program-row">
-                        <select className="select-field" value={enrollData.program} onChange={(e) => setEnrollData({ ...enrollData, program: e.target.value })}>
+                        <select
+                          className="select-field"
+                          value={enrollData.program}
+                          onChange={(e) => setEnrollData({ ...enrollData, program: e.target.value })}
+                          disabled={isStudentSaved}
+                        >
                           <option value="">Select Program</option>
                           <option value="BSIT">BS Information Technology</option>
                           <option value="BSCS">BS Computer Science</option>
                           <option value="BSMATH">BS Mathematics</option>
                         </select>
-                        <input type="text" className="input-field" placeholder="e.g. 3A" value={enrollData.section} onChange={(e) => setEnrollData({ ...enrollData, section: e.target.value })} />
+                        <input
+                          type="text"
+                          className="input-field"
+                          placeholder="e.g. 3A"
+                          value={enrollData.section}
+                          onChange={(e) => setEnrollData({ ...enrollData, section: e.target.value })}
+                          disabled={isStudentSaved}
+                        />
                       </div>
                     </div>
                   </div>
-                  <button type="submit" className="btn-submit">Save Student Record</button>
+                  <div className="field-block" style={{ marginBottom: "22px" }}>
+                    <label className="field-label">Full Legal Name</label>
+                    <input
+                      type="text"
+                      className="input-field"
+                      placeholder="e.g. Dela Cruz, Juan"
+                      value={enrollData.student_name}
+                      onChange={(e) => setEnrollData({ ...enrollData, student_name: e.target.value })}
+                      disabled={isStudentSaved}
+                    />
+                  </div>
+
+                  {enrollData.generated_barcode && (
+                    <div className="fade-in barcode-preview">
+                      <label className="field-label">Generated Student Barcode Image</label>
+                      <div ref={studentBarcodeRef} className="barcode-img-box">
+                        <div className="barcode-text-pattern">{enrollData.generated_barcode}</div>
+                        <div className="barcode-name">{enrollData.student_name}</div>
+                        <div className="barcode-id">ID: {enrollData.student_id} · Barcode: {enrollData.generated_barcode}</div>
+                      </div>
+                      <button type="button" onClick={downloadStudentBarcodeImage} className="btn-download" style={{ marginTop: "18px" }}>
+                        Download Image
+                      </button>
+                    </div>
+                  )}
+
+                  <button type="submit" className="btn-submit btn-generate" disabled={isStudentSaving}>
+                    {isStudentSaving ? <div className="loader-spinner"></div> : isStudentSaved ? "Done" : "Save & Generate Barcode"}
+                  </button>
                 </form>
               </div>
             )}
@@ -1165,7 +1270,7 @@ export default function App() {
             {adminView === "staff" && (
               <div className="fade-in">
                 <h1 className="header-text">Add Staff Account</h1>
-                <p className="sub-text">Create a login account saved directly in the database. Instructors can also be assigned a schedule and student checklist.</p>
+                <p className="sub-text">Create a login account synced to the database. Schedule ID is auto-generated for instructors.</p>
                 <form onSubmit={handleAddStaff}>
                   <div className="grid-2">
                     <div className="field-block">
@@ -1200,12 +1305,8 @@ export default function App() {
                       <h2 className="sub-section-title">Instructor Schedule & Student Checklist</h2>
                       <div className="grid-2">
                         <div className="field-block">
-                          <label className="field-label">Instructor ID</label>
+                          <label className="field-label">Instructor ID (leave blank to auto-generate)</label>
                           <input type="text" className="input-field" placeholder="e.g. INS-004" value={newStaff.instructor_id} onChange={(e) => setNewStaff({ ...newStaff, instructor_id: e.target.value })} />
-                        </div>
-                        <div className="field-block">
-                          <label className="field-label">Schedule ID</label>
-                          <input type="text" className="input-field" placeholder="e.g. SCH-105" value={newStaff.schedule_id} onChange={(e) => setNewStaff({ ...newStaff, schedule_id: e.target.value })} />
                         </div>
                         <div className="field-block">
                           <label className="field-label">Subject Code</label>
@@ -1219,25 +1320,32 @@ export default function App() {
                           <label className="field-label">Room Number</label>
                           <input type="text" className="input-field" placeholder="e.g. IITRM7" value={newStaff.room_no} onChange={(e) => setNewStaff({ ...newStaff, room_no: e.target.value })} />
                         </div>
-                        <div className="field-block">
-                          <label className="field-label">Building Name</label>
-                          <input type="text" className="input-field" placeholder="e.g. IIT Building" value={newStaff.building_name} onChange={(e) => setNewStaff({ ...newStaff, building_name: e.target.value })} />
-                        </div>
+                      </div>
+                      <div className="field-block">
+                        <label className="field-label">Building Name</label>
+                        <input type="text" className="input-field" placeholder="e.g. IIT Building" value={newStaff.building_name} onChange={(e) => setNewStaff({ ...newStaff, building_name: e.target.value })} />
                       </div>
 
                       <div className="checklist-box">
                         <div className="checklist-top">
-                          <span className="field-label">Assign Students from Database ({newStaff.selected_students.length} checked)</span>
+                          <span className="field-label">Assign Students ({newStaff.selected_students.length} checked)</span>
                           <div className="row-actions">
-                            <button type="button" className="btn-mini" onClick={() => setNewStaff((p) => ({ ...p, selected_students: students.map((s) => s.barcode) }))}>Select All</button>
+                            <button type="button" className="btn-mini" onClick={() => setNewStaff((p) => ({ ...p, selected_students: sortedStudents.map((s) => s.barcode) }))}>Select All</button>
                             <button type="button" className="btn-mini" onClick={() => setNewStaff((p) => ({ ...p, selected_students: [] }))}>Clear</button>
                           </div>
                         </div>
+                        <input
+                          type="text"
+                          className="input-field checklist-search"
+                          placeholder="Search Student ID or name..."
+                          value={staffStudentSearch}
+                          onChange={(e) => setStaffStudentSearch(e.target.value)}
+                        />
                         <div className="checklist-grid">
-                          {students.length === 0 ? (
-                            <div className="meta-sub">No enrolled students yet.</div>
+                          {staffFilteredStudents.length === 0 ? (
+                            <div className="meta-sub">No matching students found.</div>
                           ) : (
-                            students.map((st) => (
+                            staffFilteredStudents.map((st) => (
                               <label key={st.student_id} className="checklist-item">
                                 <input
                                   type="checkbox"
@@ -1246,7 +1354,7 @@ export default function App() {
                                 />
                                 <span>
                                   <strong>{st.student_name}</strong>
-                                  <small>{st.student_id} · Barcode: {st.barcode}</small>
+                                  <small>{st.student_id}</small>
                                 </span>
                               </label>
                             ))

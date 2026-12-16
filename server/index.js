@@ -6,6 +6,7 @@ import "dotenv/config";
 const app = express();
 
 app.use(express.json());
+
 const allowedOrigins = [
   "http://localhost:5173",
   (process.env.CLIENT_URL || "").replace(/\/+$/, ""),
@@ -24,6 +25,32 @@ app.use(
 
 function isValidId(value) {
   return /^\d+$/.test(String(value)) && Number(value) > 0;
+}
+
+async function generateNextScheduleId() {
+  const { rows } = await pool.query("SELECT schedule_id FROM schedule");
+  let maxNum = 100;
+  for (const row of rows) {
+    const match = String(row.schedule_id || "").match(/(\d+)$/);
+    if (match) {
+      const n = Number(match[1]);
+      if (n > maxNum) maxNum = n;
+    }
+  }
+  return `SCH-${maxNum + 1}`;
+}
+
+async function generateNextInstructorId() {
+  const { rows } = await pool.query("SELECT instructor_id FROM instructor");
+  let maxNum = 0;
+  for (const row of rows) {
+    const match = String(row.instructor_id || "").match(/(\d+)$/);
+    if (match) {
+      const n = Number(match[1]);
+      if (n > maxNum) maxNum = n;
+    }
+  }
+  return `INS-${String(maxNum + 1).padStart(3, "0")}`;
 }
 
 function validateLogInput(body, hasBarcode = false) {
@@ -63,18 +90,26 @@ app.get("/api/students", async (req, res) => {
 app.post("/api/students", async (req, res) => {
   const { student_id, barcode, student_name, section } = req.body || {};
   const sid = String(student_id || "").trim();
-  const code = String(barcode || "").trim();
   const name = String(student_name || "").trim();
   const sec = String(section || "").trim();
 
-  if (!sid || !code || !name || !sec) {
-    return res.status(400).json({ error: "Student ID, Barcode ID, Name, and Section are required" });
+  if (!sid || !name || !sec) {
+    return res.status(400).json({ error: "Student ID, Name, and Section are required" });
   }
-  if (sid.length > 20 || code.length > 50 || sec.length > 20) {
-    return res.status(400).json({ error: "One of the fields is too long for the database column" });
+  if (sid.length > 20 || sec.length > 20) {
+    return res.status(400).json({ error: "Student ID or Section is too long" });
   }
 
   try {
+    let code = String(barcode || "").trim();
+    if (!code) {
+      code = `BC-${sid}`;
+      const existing = await pool.query("SELECT 1 FROM student WHERE barcode = $1", [code]);
+      if (existing.rows.length > 0) {
+        code = `BC-${sid}-${Math.floor(100 + Math.random() * 900)}`;
+      }
+    }
+
     const { rows } = await pool.query(
       `INSERT INTO student (student_id, barcode, student_name, section)
        VALUES ($1, $2, $3, $4)
@@ -85,7 +120,7 @@ app.post("/api/students", async (req, res) => {
   } catch (err) {
     console.error(err);
     if (err.code === "23505") {
-      return res.status(409).json({ error: "Student ID or Barcode ID already exists" });
+      return res.status(409).json({ error: "That Student ID is already registered" });
     }
     res.status(500).json({ error: "Failed to enroll student" });
   }
@@ -145,7 +180,7 @@ app.get("/api/schedules", async (req, res) => {
        FROM schedule sc
        LEFT JOIN room r ON sc.room_no = r.room_no
        LEFT JOIN instructor i ON sc.instructor_id = i.instructor_id
-       ORDER BY sc.schedule_id ASC`
+       ORDER BY sc.time_start ASC, sc.schedule_id ASC`
     );
     res.json(rows);
   } catch (err) {
@@ -155,7 +190,6 @@ app.get("/api/schedules", async (req, res) => {
 });
 
 app.post("/api/schedules", async (req, res) => {
-  const schedule_id = String(req.body?.schedule_id || "").trim();
   const subject_code = String(req.body?.subject_code || "").trim();
   const time_start = String(req.body?.time_start || "").trim();
   const room_no = String(req.body?.room_no || "").trim();
@@ -163,11 +197,13 @@ app.post("/api/schedules", async (req, res) => {
   const instructor_id = String(req.body?.instructor_id || "").trim();
   const instructor_name = String(req.body?.instructor_name || "").trim();
 
-  if (!schedule_id || !subject_code || !time_start || !room_no || !instructor_id) {
-    return res.status(400).json({ error: "Schedule ID, Subject Code, Time Start, Room, and Instructor ID are required" });
+  if (!subject_code || !time_start || !room_no || !instructor_id) {
+    return res.status(400).json({ error: "Subject Code, Time Start, Room, and Instructor are required" });
   }
 
   try {
+    const schedule_id = String(req.body?.schedule_id || "").trim() || (await generateNextScheduleId());
+
     await pool.query(
       `INSERT INTO room (room_no, building_name)
        VALUES ($1, $2)
@@ -199,7 +235,7 @@ app.post("/api/schedules", async (req, res) => {
   } catch (err) {
     console.error(err);
     if (err.code === "23503") {
-      return res.status(400).json({ error: "Register the Instructor ID first before linking it to a schedule" });
+      return res.status(400).json({ error: "Register the Instructor first before linking to a schedule" });
     }
     res.status(500).json({ error: "Failed to save schedule" });
   }
@@ -238,8 +274,7 @@ app.post("/api/staff", async (req, res) => {
   const role = roleInput === "admin" || roleInput === "administrator" ? "admin" : "teacher";
   const username = String(req.body?.username || "").trim();
   const password = String(req.body?.password || "");
-  const instructor_id = String(req.body?.instructor_id || "").trim() || null;
-  const schedule_id = String(req.body?.schedule_id || "").trim();
+  let instructor_id = String(req.body?.instructor_id || "").trim() || null;
   const subject_code = String(req.body?.subject_code || "").trim();
   const time_start = String(req.body?.time_start || "").trim();
   const room_no = String(req.body?.room_no || "").trim();
@@ -250,7 +285,13 @@ app.post("/api/staff", async (req, res) => {
   }
 
   try {
-    if (role === "teacher" && instructor_id) {
+    let generated_schedule_id = null;
+
+    if (role === "teacher") {
+      if (!instructor_id) {
+        instructor_id = await generateNextInstructorId();
+      }
+
       await pool.query(
         `INSERT INTO instructor (instructor_id, instructor_name)
          VALUES ($1, $2)
@@ -258,7 +299,8 @@ app.post("/api/staff", async (req, res) => {
         [instructor_id, full_name]
       );
 
-      if (schedule_id && subject_code && time_start && room_no) {
+      if (subject_code && time_start && room_no) {
+        generated_schedule_id = await generateNextScheduleId();
         await pool.query(
           `INSERT INTO room (room_no, building_name)
            VALUES ($1, $2)
@@ -267,13 +309,8 @@ app.post("/api/staff", async (req, res) => {
         );
         await pool.query(
           `INSERT INTO schedule (schedule_id, subject_code, time_start, room_no, instructor_id)
-           VALUES ($1, $2, $3::time, $4, $5)
-           ON CONFLICT (schedule_id) DO UPDATE
-           SET subject_code = EXCLUDED.subject_code,
-               time_start = EXCLUDED.time_start,
-               room_no = EXCLUDED.room_no,
-               instructor_id = EXCLUDED.instructor_id`,
-          [schedule_id, subject_code, time_start, room_no, instructor_id]
+           VALUES ($1, $2, $3::time, $4, $5)`,
+          [generated_schedule_id, subject_code, time_start, room_no, instructor_id]
         );
       }
     }
@@ -285,7 +322,7 @@ app.post("/api/staff", async (req, res) => {
       [username, password, role, full_name, instructor_id]
     );
 
-    res.status(201).json(rows[0]);
+    res.status(201).json({ ...rows[0], generated_schedule_id });
   } catch (err) {
     console.error(err);
     if (err.code === "23505") {

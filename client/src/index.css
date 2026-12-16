@@ -663,12 +663,31 @@ textarea:focus-visible {
   animation: iosIconPulse 0.55s cubic-bezier(0.22, 1.35, 0.36, 1) forwards;
 }
 
+body {
+  background-attachment: scroll;
+}
+
+.glass {
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.top-nav {
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.modal-overlay {
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
 .dynamic-island-wrap {
   position: fixed;
-  top: 14px;
+  top: 10px;
   left: 50%;
-  transform: translateX(-50%);
-  z-index: 900;
+  transform: translate3d(-50%, 0, 0);
+  z-index: 950;
   pointer-events: none;
   display: flex;
   justify-content: center;
@@ -679,22 +698,36 @@ textarea:focus-visible {
 .dynamic-island {
   pointer-events: auto;
   cursor: pointer;
-  background: #05070b;
+  background: #000000;
   color: #ffffff;
   border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: 0 24px 55px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  box-shadow: 0 20px 44px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.16);
   transform-origin: top center;
   will-change: transform, opacity;
+  backface-visibility: hidden;
+  -webkit-font-smoothing: antialiased;
+  position: relative;
   overflow: hidden;
+}
+
+.dynamic-island::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 14%;
+  right: 14%;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.32), transparent);
+  pointer-events: none;
 }
 
 .dynamic-island.island-pill {
   display: flex;
   align-items: center;
   gap: 14px;
-  padding: 12px 20px 12px 14px;
+  padding: 12px 22px 12px 13px;
   border-radius: 999px;
-  min-width: 270px;
+  min-width: 280px;
   max-width: 400px;
 }
 
@@ -703,28 +736,28 @@ textarea:focus-visible {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 10px;
-  padding: 20px 28px;
-  border-radius: 36px;
-  min-width: 240px;
-  max-width: 320px;
+  gap: 8px;
+  padding: 22px 30px 20px;
+  border-radius: 40px;
+  min-width: 230px;
+  max-width: 310px;
   text-align: center;
 }
 
 .dynamic-island.enter-success {
-  animation: islandExpand 0.48s cubic-bezier(0.22, 1.28, 0.36, 1) forwards;
+  animation: islandPopIn 0.5s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 .dynamic-island.enter-error {
-  animation: islandExpand 0.38s cubic-bezier(0.22, 1.25, 0.36, 1) forwards, islandShake 0.46s ease-in-out 0.32s;
+  animation: islandPopIn 0.38s cubic-bezier(0.22, 1, 0.36, 1) forwards, islandHeadShake 0.48s cubic-bezier(0.36, 0.07, 0.19, 0.97) 0.34s;
 }
 
 .dynamic-island.enter-faceid {
-  animation: islandFaceExpand 0.52s cubic-bezier(0.22, 1.25, 0.36, 1) forwards;
+  animation: islandFaceIn 0.55s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 .dynamic-island.closing {
-  animation: islandCollapse 0.28s cubic-bezier(0.4, 0, 1, 1) forwards;
+  animation: islandPopOut 0.34s cubic-bezier(0.4, 0, 1, 1) forwards;
 }
 
 .island-badge {
@@ -735,18 +768,19 @@ textarea:focus-visible {
   display: flex;
   align-items: center;
   justify-content: center;
+  transform: translateZ(0);
 }
 
 .island-badge.ok {
-  background: rgba(34, 197, 94, 0.18);
-  color: #4ade80;
-  box-shadow: 0 0 18px rgba(34, 197, 94, 0.35);
+  background: rgba(48, 209, 88, 0.18);
+  color: #30d158;
+  border: 1px solid rgba(48, 209, 88, 0.35);
 }
 
 .island-badge.err {
-  background: rgba(239, 68, 68, 0.2);
-  color: #f87171;
-  box-shadow: 0 0 18px rgba(239, 68, 68, 0.35);
+  background: rgba(255, 69, 58, 0.2);
+  color: #ff453a;
+  border: 1px solid rgba(255, 69, 58, 0.38);
 }
 
 .island-copy {
@@ -757,124 +791,190 @@ textarea:focus-visible {
 }
 
 .island-title {
-  font-size: 14px;
+  font-size: 14.5px;
   font-weight: 700;
   color: #ffffff;
+  letter-spacing: -0.2px;
   line-height: 1.25;
 }
 
 .island-sub {
   font-size: 12.5px;
   font-weight: 500;
-  color: #94a3b8;
+  color: #9ca3af;
   line-height: 1.35;
   margin-top: 2px;
 }
 
-.faceid-stage {
+.faceid-orb {
   position: relative;
-  width: 66px;
-  height: 66px;
-  border-radius: 50%;
+  width: 78px;
+  height: 78px;
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: background 0.35s ease, box-shadow 0.35s ease;
+  margin-bottom: 4px;
+  transform: translateZ(0);
 }
 
-.faceid-stage.scanning {
-  background: rgba(56, 189, 248, 0.14);
-  color: #38bdf8;
-  box-shadow: 0 0 24px rgba(56, 189, 248, 0.35);
-}
-
-.faceid-stage.verified {
-  background: rgba(34, 197, 94, 0.2);
-  color: #4ade80;
-  box-shadow: 0 0 28px rgba(34, 197, 94, 0.48);
-  animation: iosIconPulse 0.45s cubic-bezier(0.22, 1.35, 0.36, 1);
-}
-
-.faceid-glyph {
-  animation: facePulse 0.75s ease-in-out infinite alternate;
-}
-
-.faceid-beam {
+.faceid-ring-spin,
+.faceid-ring-done {
   position: absolute;
-  left: 12px;
-  right: 12px;
-  height: 2px;
-  background: #38bdf8;
-  box-shadow: 0 0 12px 3px rgba(56, 189, 248, 0.8);
-  border-radius: 999px;
-  animation: faceBeam 0.75s ease-in-out infinite alternate;
+  inset: 0;
+  width: 78px;
+  height: 78px;
+  will-change: transform, opacity;
+}
+
+.faceid-ring-spin {
+  color: #30d158;
+  opacity: 1;
+  transition: opacity 0.28s ease, transform 0.32s ease;
+}
+
+.faceid-ring-spin .spin-track {
+  stroke: rgba(255, 255, 255, 0.12);
+}
+
+.faceid-ring-spin .spin-arc {
+  transform-origin: 40px 40px;
+  animation: gpuSpin 0.95s linear infinite;
+}
+
+.faceid-orb.verified .faceid-ring-spin {
+  opacity: 0;
+  transform: scale3d(0.86, 0.86, 1);
+}
+
+.faceid-ring-done {
+  opacity: 0;
+  transform: rotate(-90deg) scale3d(0.88, 0.88, 1);
+  transition: opacity 0.24s ease, transform 0.42s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.faceid-orb.verified .faceid-ring-done {
+  opacity: 1;
+  transform: rotate(-90deg) scale3d(1, 1, 1);
+}
+
+.faceid-ring-done .done-fill {
+  fill: rgba(48, 209, 88, 0.14);
+}
+
+.faceid-ring-done .done-stroke {
+  stroke: #30d158;
+  stroke-dasharray: 226;
+  stroke-dashoffset: 226;
+}
+
+.faceid-orb.verified .faceid-ring-done .done-stroke {
+  animation: drawCircle 0.5s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.faceid-face-layer,
+.faceid-check-layer {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  will-change: transform, opacity;
+}
+
+.faceid-face-layer {
+  color: #ffffff;
+  opacity: 1;
+  transform: scale3d(1, 1, 1);
+  transition: opacity 0.25s ease, transform 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.faceid-face-layer svg {
+  animation: faceBreathe 0.95s ease-in-out infinite alternate;
+}
+
+.faceid-orb.verified .faceid-face-layer {
+  opacity: 0;
+  transform: scale3d(0.45, 0.45, 1);
+}
+
+.faceid-check-layer {
+  color: #30d158;
+  opacity: 0;
+  transform: scale3d(0.45, 0.45, 1);
+  transition: opacity 0.28s ease 0.12s, transform 0.45s cubic-bezier(0.22, 1.35, 0.36, 1) 0.12s;
+}
+
+.faceid-orb.verified .faceid-check-layer {
+  opacity: 1;
+  transform: scale3d(1, 1, 1);
 }
 
 .island-check-path {
   stroke-dasharray: 48;
   stroke-dashoffset: 48;
-  animation: drawCheck 0.42s ease-out 0.08s forwards;
+  animation: drawCheck 0.45s cubic-bezier(0.22, 1, 0.36, 1) 0.18s forwards;
+}
+
+.faceid-orb.scanning .island-check-path {
+  animation: none;
+  stroke-dashoffset: 48;
 }
 
 .faceid-label {
-  font-size: 15px;
+  font-size: 15.5px;
   font-weight: 700;
   color: #ffffff;
-  letter-spacing: -0.2px;
+  letter-spacing: -0.25px;
+  line-height: 1.25;
 }
 
 .faceid-status {
   font-size: 12.5px;
   font-weight: 600;
-  color: #4ade80;
+  color: #30d158;
+  letter-spacing: 0.1px;
 }
 
 .faceid-status.scanning-txt {
-  color: #38bdf8;
+  color: #9ca3af;
 }
 
-@keyframes iosModalPop {
-  0% { opacity: 0; transform: scale(0.84) translateY(18px); }
-  100% { opacity: 1; transform: scale(1) translateY(0); }
+@keyframes islandPopIn {
+  0% { opacity: 0; transform: translate3d(0, -16px, 0) scale3d(0.72, 0.72, 1); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0) scale3d(1, 1, 1); }
 }
 
-@keyframes iosIconPulse {
-  0% { transform: scale(0.6); opacity: 0.4; }
-  65% { transform: scale(1.1); opacity: 1; }
-  100% { transform: scale(1); opacity: 1; }
+@keyframes islandFaceIn {
+  0% { opacity: 0; transform: translate3d(0, -22px, 0) scale3d(0.58, 0.58, 1); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0) scale3d(1, 1, 1); }
 }
 
-@keyframes islandExpand {
-  0% { opacity: 0; transform: scaleX(0.45) scaleY(0.55) translateY(-18px); }
-  100% { opacity: 1; transform: scaleX(1) scaleY(1) translateY(0); }
+@keyframes islandPopOut {
+  0% { opacity: 1; transform: translate3d(0, 0, 0) scale3d(1, 1, 1); }
+  100% { opacity: 0; transform: translate3d(0, -18px, 0) scale3d(0.7, 0.7, 1); }
 }
 
-@keyframes islandFaceExpand {
-  0% { opacity: 0; transform: scale(0.42) translateY(-24px); border-radius: 999px; }
-  100% { opacity: 1; transform: scale(1) translateY(0); border-radius: 36px; }
+@keyframes islandHeadShake {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  18% { transform: translate3d(-11px, 0, 0); }
+  36% { transform: translate3d(9px, 0, 0); }
+  54% { transform: translate3d(-7px, 0, 0); }
+  72% { transform: translate3d(5px, 0, 0); }
+  88% { transform: translate3d(-2px, 0, 0); }
 }
 
-@keyframes islandCollapse {
-  0% { opacity: 1; transform: scale(1) translateY(0); }
-  100% { opacity: 0; transform: scale(0.55) translateY(-20px); }
+@keyframes gpuSpin {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
 }
 
-@keyframes islandShake {
-  0%, 100% { transform: translateX(0); }
-  20% { transform: translateX(-10px); }
-  40% { transform: translateX(9px); }
-  60% { transform: translateX(-7px); }
-  80% { transform: translateX(5px); }
+@keyframes faceBreathe {
+  0% { transform: scale3d(0.94, 0.94, 1); }
+  100% { transform: scale3d(1.04, 1.04, 1); }
 }
 
-@keyframes facePulse {
-  0% { transform: scale(0.92); opacity: 0.82; }
-  100% { transform: scale(1.04); opacity: 1; }
-}
-
-@keyframes faceBeam {
-  0% { top: 14px; }
-  100% { top: 50px; }
+@keyframes drawCircle {
+  to { stroke-dashoffset: 0; }
 }
 
 @keyframes drawCheck {

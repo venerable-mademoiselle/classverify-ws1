@@ -96,24 +96,54 @@ function EyeIcon({ visible }) {
 
 function FaceIdSvg({ size = 34 }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="faceid-glyph">
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
       <path d="M4 8V6a2 2 0 0 1 2-2h2"></path>
       <path d="M16 4h2a2 2 0 0 1 2 2v2"></path>
       <path d="M20 16v2a2 2 0 0 1-2 2h-2"></path>
       <path d="M8 20H6a2 2 0 0 1-2-2v-2"></path>
-      <line x1="9" y1="9" x2="9" y2="10.5"></line>
-      <line x1="15" y1="9" x2="15" y2="10.5"></line>
+      <line x1="9" y1="9" x2="9" y2="10.6"></line>
+      <line x1="15" y1="9" x2="15" y2="10.6"></line>
       <path d="M12 9.5v3.2a1 1 0 0 1-1 1"></path>
-      <path d="M9.5 15.5a3.5 3.5 0 0 0 5 0"></path>
+      <path d="M9.4 15.6a3.5 3.5 0 0 0 5.2 0"></path>
     </svg>
   );
 }
 
-function CheckSvg({ size = 28 }) {
+function CheckSvg({ size = 32 }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round">
       <polyline points="20 6 9 17 4 12" className="island-check-path"></polyline>
     </svg>
+  );
+}
+
+function FaceIdOrb({ phase }) {
+  return (
+    <div className={`faceid-orb ${phase}`}>
+      <svg className="faceid-ring-spin" viewBox="0 0 80 80" fill="none">
+        <circle cx="40" cy="40" r="35" strokeWidth="3.2" className="spin-track" />
+        <circle
+          cx="40"
+          cy="40"
+          r="35"
+          stroke="currentColor"
+          strokeWidth="3.4"
+          strokeLinecap="round"
+          strokeDasharray="118 220"
+          className="spin-arc"
+        />
+      </svg>
+      <svg className="faceid-ring-done" viewBox="0 0 80 80" fill="none">
+        <circle cx="40" cy="40" r="35" className="done-fill" />
+        <circle cx="40" cy="40" r="35" strokeWidth="3.4" strokeLinecap="round" className="done-stroke" />
+      </svg>
+      <div className="faceid-face-layer">
+        <FaceIdSvg size={32} />
+      </div>
+      <div className="faceid-check-layer">
+        <CheckSvg size={34} />
+      </div>
+    </div>
   );
 }
 
@@ -241,11 +271,11 @@ export default function App() {
     setIsland((prev) => (prev.show ? { ...prev, closing: true } : prev));
     const hideTimer = setTimeout(() => {
       setIsland((prev) => ({ ...prev, show: false, closing: false }));
-    }, 280);
+    }, 340);
     islandTimersRef.current.push(hideTimer);
   };
 
-  const triggerIsland = (mode, title, subtitle = "", duration = 3400) => {
+  const triggerIsland = (mode, title, subtitle = "", duration = 5000) => {
     clearIslandTimers();
     const nextId = Date.now();
 
@@ -256,7 +286,7 @@ export default function App() {
         mode: "faceid",
         phase: "scanning",
         title: "Face ID",
-        subtitle: "Verifying credentials...",
+        subtitle: "Authenticating...",
         id: nextId,
       });
 
@@ -266,11 +296,11 @@ export default function App() {
             ? { ...prev, phase: "verified", title, subtitle }
             : prev
         );
-      }, 720);
+      }, 1450);
 
       const closeTimer = setTimeout(() => {
         dismissIsland();
-      }, 2700);
+      }, 4900);
 
       islandTimersRef.current.push(verifyTimer, closeTimer);
       return;
@@ -508,7 +538,7 @@ export default function App() {
       setBarcode("");
       setMessage("");
       hiddenInputRef.current?.focus();
-    }, 2800);
+    }, 3200);
   };
 
   const handleLogin = async (e) => {
@@ -526,7 +556,7 @@ export default function App() {
 
       const hour = new Date().getHours();
       const greet = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
-      triggerIsland("faceid", `${greet}, ${account.full_name}`, "Authenticated");
+      triggerIsland("faceid", `${greet}, ${account.full_name}`, "Verified");
 
       setActiveSubject(0);
       setSearchQ("");
@@ -611,7 +641,7 @@ export default function App() {
         "success",
         `Deployed ${saved.schedule_id}`,
         `${saved.subject_code} in ${saved.room_no} saved to database.`,
-        4600
+        5500
       );
       setRoomConfig(emptyTerminal);
       setConfigStudentSearch("");
@@ -646,7 +676,7 @@ export default function App() {
         generated_barcode: saved.barcode,
       }));
       setIsStudentSaved(true);
-      triggerIsland("success", "Student Enrolled", `Generated Barcode: ${saved.barcode}`, 4200);
+      triggerIsland("success", "Student Enrolled", `Generated Barcode: ${saved.barcode}`, 5500);
     } catch (err) {
       triggerIsland("error", "Registration Failed", err.message);
     } finally {
@@ -735,7 +765,7 @@ export default function App() {
         });
       }
       const schedNote = saved.generated_schedule_id ? ` · ${saved.generated_schedule_id}` : "";
-      triggerIsland("success", "Account Created", `${saved.username} ready to log in${schedNote}`, 4500);
+      triggerIsland("success", "Account Created", `${saved.username} ready to log in${schedNote}`, 5500);
       setNewStaff(emptyStaff);
       setStaffStudentSearch("");
     } catch (err) {
@@ -919,16 +949,7 @@ export default function App() {
           >
             {island.mode === "faceid" ? (
               <>
-                <div className={`faceid-stage ${island.phase}`}>
-                  {island.phase === "scanning" ? (
-                    <>
-                      <FaceIdSvg size={36} />
-                      <span className="faceid-beam"></span>
-                    </>
-                  ) : (
-                    <CheckSvg size={34} />
-                  )}
-                </div>
+                <FaceIdOrb phase={island.phase} />
                 <div className="faceid-label">{island.title}</div>
                 <div className={`faceid-status${island.phase === "scanning" ? " scanning-txt" : ""}`}>
                   {island.subtitle}
